@@ -5,8 +5,8 @@ from souls.models import Soul, ProgressUpdate
 
 @admin.register(Soul)
 class SoulAdmin(admin.ModelAdmin):
-    list_display = ('id', 'first_name', 'last_name', 'phone_number', 'status', 'created_at')
-    search_fields = ('first_name', 'last_name', 'phone_number')
+    list_display = ('id', 'first_name', 'last_name', 'phone_number', 'church', 'status', 'created_at')
+    search_fields = ('first_name', 'last_name', 'phone_number', 'church')
     list_filter = ('mission', 'status', 'is_personal', 'location')
     ordering = ('-created_at',)
 

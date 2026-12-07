@@ -25,6 +25,12 @@ class Soul(BaseModel):
     is_personal = models.BooleanField(default=False)
     user = models.ForeignKey("users.User", on_delete=models.PROTECT, null=True, blank=True, related_name='souls')
     description = models.CharField(max_length=250, null=True, blank=True)
+    church = models.CharField(
+        max_length=200,
+        null=True,
+        blank=True,
+        help_text="Church this soul is connected to, if known",
+    )
     gender = models.CharField(max_length=50, choices=GenderType.choices)
     age_group = models.CharField(max_length=30, choices=AgeGroupCategory.choices)
     uploaded_at = models.DateTimeField(null=True, blank=True)

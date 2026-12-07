@@ -158,6 +158,54 @@ class JourneyStageAndContactOutcomeTests(TestCase):
         self.assertEqual(soul.status, JourneyStage.GROWING)
 
 
+class SoulChurchTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="church_tester@example.com",
+            password="pass1234",
+            username="church_tester",
+            first_name="Test",
+            last_name="User",
+        )
+
+    def _soul_data(self, **overrides):
+        data = {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "phone_number": "+254700000009",
+            "gender": GenderType.FEMALE,
+            "age_group": AgeGroupCategory.ADULT,
+            "status": JourneyStage.NEW_BELIEVER,
+            "date_added": "2026-01-01",
+        }
+        data.update(overrides)
+        return data
+
+    def test_create_soul_stores_church(self):
+        soul = services.create_soul(
+            self.user, self._soul_data(church="Mavuno Church")
+        )
+        self.assertEqual(soul.church, "Mavuno Church")
+        self.assertEqual(soul.to_dict()["church"], "Mavuno Church")
+
+    def test_update_soul_edits_church(self):
+        soul = services.create_soul(self.user, self._soul_data())
+        self.assertIsNone(soul.church)
+        updated = services.update_soul(
+            user=self.user, soul_id=soul.id, data={"church": "CITAM Valley Road"}
+        )
+        self.assertEqual(updated.church, "CITAM Valley Road")
+
+    def test_update_soul_can_clear_church(self):
+        soul = services.create_soul(
+            self.user, self._soul_data(church="Mavuno Church")
+        )
+        updated = services.update_soul(
+            user=self.user, soul_id=soul.id, data={"church": ""}
+        )
+        self.assertEqual(updated.church, "")
+
+
 class ProgressUpdateDetailsTests(TestCase):
     def setUp(self):
         self.author = User.objects.create_user(

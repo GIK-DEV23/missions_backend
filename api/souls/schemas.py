@@ -71,6 +71,7 @@ class SoulCreate(Schema):
     is_personal: bool = False
     user: Optional[int] = None
     description: Optional[str] = None
+    church: Optional[str] = None
     consent_given: bool = False
     consent_recorded_at: Optional[datetime.datetime] = None
     do_not_contact: bool = False
@@ -100,6 +101,7 @@ class SoulUpdate(Schema):
     is_personal: Optional[bool] = None
     user: Optional[int] = None
     description: Optional[str] = None
+    church: Optional[str] = None
     consent_given: Optional[bool] = None
     consent_recorded_at: Optional[datetime.datetime] = None
     do_not_contact: Optional[bool] = None
@@ -145,6 +147,7 @@ class SoulOut(BaseOut):
     user_full_name: Optional[str] = None
     soul_full_name: str
     description: Optional[str] = None
+    church: Optional[str] = None
     next_check_in_at: Optional[str] = None
     last_contacted_at: Optional[str] = None
     follow_up_health: Optional[str] = None
