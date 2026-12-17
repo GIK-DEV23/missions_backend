@@ -8,6 +8,14 @@
     name: certbot
     state: present
 
+# certbot only creates this on its first run, and we created /etc/letsencrypt
+# earlier (nginx mounts it), so make sure it exists.
+- name: Create certbot's deploy-hook directory
+  ansible.builtin.file:
+    path: /etc/letsencrypt/renewal-hooks/deploy
+    state: directory
+    mode: "0755"
+
 - name: Reload nginx whenever a certificate renews
   ansible.builtin.copy:
     dest: /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
@@ -29,7 +37,7 @@
   ansible.builtin.set_fact:
     app_dns_pending: >-
       {{ app_dns.results
-         | rejectattr('stdout', 'search', '^' ~ (ansible_host | regex_escape) ~ '\\s')
+         | rejectattr('stdout', 'search', '^' ~ (ansible_host | regex_escape) ~ '\s')
          | map(attribute='item') | list }}
 
 - name: Explain the DNS records still needed
@@ -56,8 +64,14 @@
       register: app_certbot
       changed_when: "'Successfully received' in app_certbot.stdout"
 
+    # A block's `when` is re-checked for every task inside it, so decide
+    # once: otherwise setting app_tls_ready below skips the re-render.
+    - name: Decide whether to switch to HTTPS now
+      ansible.builtin.set_fact:
+        app_tls_switch: "{{ not app_tls_ready }}"
+
     - name: Switch to HTTPS
-      when: not app_tls_ready
+      when: app_tls_switch | bool
       block:
         - name: Note that HTTPS is ready
           ansible.builtin.set_fact:
