@@ -396,6 +396,7 @@ def _delete_private_account_data(user) -> Dict[str, int]:
     from notifications.models import Notification
     from personal_missions.models import PersonalMission
     from souls.models import SoulAssignment
+    from users.models import UserAuthProvider
 
     counts: Dict[str, int] = {}
     # PersonalMission.owner is PROTECT, so these must go before the user row is
@@ -411,6 +412,8 @@ def _delete_private_account_data(user) -> Dict[str, int]:
 
     RefreshToken.objects.filter(user=user).delete()
     PasswordResetToken.objects.filter(user=user).delete()
+
+    UserAuthProvider.objects.filter(user=user).delete()
 
     # Their own reports stay so the queue keeps its history, but unattributed.
     ContentReport.objects.filter(reporter=user).update(reporter=None)
@@ -485,14 +488,15 @@ def perform_erasure(user_deletion: UserDeletion, actor=None) -> UserDeletion:
     user_deletion.completed_at = now
     user_deletion.save(update_fields=["status", "completed_at", "updated_at"])
 
+    description = "Erased account #{} ({})".format(
+        user.pk,
+        ", ".join("{}={}".format(k, v) for k, v in sorted(counts.items())),
+    )
     log_audit_event(
         user=actor or user,
         action_type=ActionType.DELETION,
         action_category="moderation",
-        action_description="Erased account #{} ({})".format(
-            user.pk,
-            ", ".join("{}={}".format(k, v) for k, v in sorted(counts.items())),
-        ),
+        action_description=description[:300],
         is_successful=True,
     )
     logger.info("Erasure complete for user %s: %s", user.pk, counts)

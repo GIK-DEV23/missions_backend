@@ -11,8 +11,10 @@ from authentication.backends.google import (
     credential_kwarg_for_token,
 )
 from authentication.models import PasswordResetToken
-from base.utils.exceptions import CustomValidationError
-from users.models import User
+from authentication.permissions import JWTCustomAuth
+from authentication.utils import authenticate_social_user, get_auth_for_user
+from base.utils.exceptions import CustomValidationError, ForbiddenError
+from users.models import AuthProvider, User, UserAuthProvider
 
 
 class GoogleTokenKindTests(SimpleTestCase):
@@ -102,6 +104,46 @@ class GoogleAuthBackendTests(SimpleTestCase):
         self.assertTrue(ok)
         self.assertIsNone(err)
         self.assertEqual(data["provider_user_id"], "google-sub")
+
+
+class DisabledAccountAuthTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="google-user@example.com",
+            password="pass1234",
+            username="googleuser",
+            first_name="Google",
+            last_name="User",
+        )
+        self.provider = AuthProvider.objects.create(
+            name="google",
+            display_name="Google",
+            backend_class="authentication.backends.google.GoogleAuthBackend",
+        )
+        UserAuthProvider.objects.create(
+            user=self.user,
+            provider=self.provider,
+            provider_user_id="google-sub-1",
+            provider_email=self.user.email,
+        )
+
+    def test_social_login_rejects_inactive_user_linked_by_sub(self):
+        self.user.is_active = False
+        self.user.save(update_fields=["is_active"])
+        with self.assertRaises(ForbiddenError):
+            authenticate_social_user(
+                "google", "google-sub-1", "google-user@example.com", {}
+            )
+
+    def test_jwt_auth_rejects_inactive_user(self):
+        tokens = get_auth_for_user(self.user)
+        self.user.is_active = False
+        self.user.save(update_fields=["is_active"])
+        request = RequestFactory().get(
+            "/api/users/me/",
+            HTTP_AUTHORIZATION="Bearer {}".format(tokens["access_token"]),
+        )
+        self.assertIsNone(JWTCustomAuth().authenticate(request, tokens["access_token"]))
 
 
 class PasswordResetTests(TestCase):

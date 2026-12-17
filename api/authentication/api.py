@@ -168,8 +168,9 @@ def social_auth(request, data: SocialAuthRequest):
         email,
         provider_data
     )
+    if not user.is_active:
+        raise HttpError(403, "User account is disabled")
 
-    # Generate authentication data
     auth_data = get_auth_for_user(user)
     response_data = {**auth_data, "is_new_user": created}
 
