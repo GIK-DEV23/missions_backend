@@ -1,0 +1,7 @@
+{
+  "include": ["api"],
+  "extraPaths": ["api"],
+  "venvPath": ".",
+  "venv": ".venv",
+  "pythonVersion": "3.12"
+}

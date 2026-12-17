@@ -5,14 +5,32 @@ from typing import Optional
 from django.db.models import Q
 from django.utils import timezone
 
+from authentication.permissions import has_role_type
 from base.utils.exceptions import NotFoundError
 from testimonies.filters import TestimonyFilter, MiracleFilter
 from testimonies.models import Testimony, Miracle
 from testimonies.constants import ReviewStatus
 
 
-def testimonies_list(filters: Optional[dict] = None):
+def _is_privileged_lister(user) -> bool:
+    return (
+        user.is_superuser
+        or has_role_type("admin", user=user)
+        or has_role_type("superadmin", user=user)
+        or has_role_type("staff", user=user)
+        or has_role_type("executive", user=user)
+    )
+
+
+def _hide_others_personal(qs, user):
+    if _is_privileged_lister(user):
+        return qs.filter(Q(is_personal=False) | Q(user=user))
+    return qs.filter(user=user)
+
+
+def testimonies_list(user, filters: Optional[dict] = None):
     qs = Testimony.objects.select_related('soul', 'user', 'mission').all().order_by('-updated_at', '-created_at')
+    qs = _hide_others_personal(qs, user)
     if not filters:
         return qs
 
@@ -45,8 +63,9 @@ def testimony_details(testimony_id: int) -> Testimony:
        raise NotFoundError("Testimony with ID {} does not exist".format(testimony_id))
 
 
-def miracles_list(filters: Optional[dict] = None):
+def miracles_list(user, filters: Optional[dict] = None):
     qs = Miracle.objects.select_related('soul', 'user', 'mission').all().order_by('-updated_at', '-created_at')
+    qs = _hide_others_personal(qs, user)
     if not filters:
         return qs
 

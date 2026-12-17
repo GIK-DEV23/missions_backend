@@ -1,6 +1,8 @@
 """
 Authentication API endpoints using Django Ninja.
 """
+from typing import Any, Dict
+
 from django.contrib.auth import authenticate
 from django.core.cache import cache
 from django.http import HttpRequest
@@ -10,6 +12,8 @@ from ninja.errors import HttpError
 
 from audit_logs.services import log_audit_event
 from authentication.backends import get_backend
+from authentication.backends.google import credential_kwarg_for_token
+from authentication.backends.jwt import JWTAuthBackend
 from authentication.permissions import jwt_auth
 from authentication.schemas import (
     AuthProviderListResponse,
@@ -59,15 +63,15 @@ def login(request, data: LoginRequest):
     password = data.password
 
     # Django's authenticate() uses 'username' kwarg even when USERNAME_FIELD='email'
-    user = authenticate(username=email, password=password)
+    authenticated = authenticate(username=email, password=password)
 
     current_time = timezone.now()
-    # Format current time as 'YYYY-MM-DD HH:MM:SS'
     formatted_time = current_time.strftime("%Y-%m-%d %H:%M:%S")
 
-    if not user:
+    if not isinstance(authenticated, User):
         raise HttpError(401, "Invalid email or password")
 
+    user = authenticated
     if not user.is_active:
         raise HttpError(403, "User account is disabled")
 
@@ -82,15 +86,15 @@ def login(request, data: LoginRequest):
         ip_address = x_forwarded_for.split(',')[0]
     else:
         ip_address = request.META.get('REMOTE_ADDR')
-    existing_ip = cache.get("user_ip_{}".format(user.id))
+    existing_ip = cache.get("user_ip_{}".format(user.pk))
     if existing_ip != ip_address:
-        cache.set("user_ip_{}".format(user.id), ip_address, timeout=604800)
+        cache.set("user_ip_{}".format(user.pk), ip_address, timeout=604800)
     log_audit_event(
         user=user,
         action_type="login",
         action_category="authentication",
-        action_description="{} logged in via email/password at {} using IP: {}".format(user.email if user else "Unknown user", formatted_time, ip_address),
-        is_successful=bool(user),
+        action_description="{} logged in via email/password at {} using IP: {}".format(user.email, formatted_time, ip_address),
+        is_successful=True,
         ip_address=ip_address
     )
 
@@ -101,7 +105,7 @@ def login(request, data: LoginRequest):
     "/manual_register",
     response={200: UserData, 400: DetailOut},
 )
-def manual_registration_api(request, user_in: ManualRegisterRequest = Form(...)):
+def manual_registration_api(request, user_in: Form[ManualRegisterRequest]):
     profile_photo = request.FILES.get("profile_photo")
     user = user_services.register_missioner(
         profile_photo=profile_photo,
@@ -134,10 +138,14 @@ def social_auth(request, data: SocialAuthRequest):
     if not backend:
         raise HttpError(400, f"Provider {provider_name} not supported")
 
-    # Authenticate with the provider
-    auth_kwargs = {'user': user_data} if user_data else {}
+    auth_kwargs: Dict[str, Any] = {}
+    if user_data:
+        auth_kwargs['user'] = user_data
     if token:
-        auth_kwargs['access_token' if provider_name == 'google' else 'id_token'] = token
+        if provider_name == 'google':
+            auth_kwargs[credential_kwarg_for_token(token)] = token
+        else:
+            auth_kwargs['id_token'] = token
     elif code:
         auth_kwargs['code'] = code
 
@@ -160,8 +168,9 @@ def social_auth(request, data: SocialAuthRequest):
         email,
         provider_data
     )
+    if not user.is_active:
+        raise HttpError(403, "User account is disabled")
 
-    # Generate authentication data
     auth_data = get_auth_for_user(user)
     response_data = {**auth_data, "is_new_user": created}
 
@@ -177,7 +186,7 @@ def refresh_token(request, data: TokenRefreshIn):
     logger = logging.getLogger(__name__)
 
     jwt_backend = get_backend('jwt')
-    if not jwt_backend:
+    if not isinstance(jwt_backend, JWTAuthBackend):
         raise HttpError(500, "JWT backend not available")
 
     if not data.refresh_token and not data.access_token:
@@ -185,16 +194,20 @@ def refresh_token(request, data: TokenRefreshIn):
 
     if data.refresh_token:
         valid, user, error = jwt_backend.validate_refresh_token(data.refresh_token)
-        if not valid:
+        if not valid or user is None:
             raise HttpError(401, error)
 
         jwt_backend.blacklist_refresh_token(data.refresh_token)
         auth_data = get_auth_for_user(user)
         return auth_data
 
+    access_token = data.access_token
+    if not access_token:
+        raise HttpError(400, "Either refresh_token or access_token is required")
+
     logger.warning("Deprecated: refresh called with access_token instead of refresh_token")
     try:
-        payload = jwt_backend.decode_token(data.access_token)
+        payload = jwt_backend.decode_token(access_token)
     except Exception:
         raise HttpError(401, "Invalid or expired token")
 

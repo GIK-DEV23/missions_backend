@@ -83,6 +83,33 @@ ALL_PERMISSIONS = {
     "archive_personal_mission",
     "list_notifications",
     "mark_notification_read",
+    # Moderation (BR-1): reactive content reports
+    "create_content_report",
+    "list_content_reports",
+    "view_content_report",
+    "review_content_report",
+    "view_moderation_stats",
+    # Moderation (BR-1): account erasure lifecycle
+    "request_own_deletion",
+    "view_user_deletion",
+    "cancel_user_deletion",
+    "set_legal_hold",
+    "remove_legal_hold",
+    # Audit log flagging — granted in ADMIN_PERMISSIONS but previously absent
+    # here, so neither could be assigned to a custom role.
+    "flag_log_suspicious",
+    "unflag_log_suspicious",
+    # BR-3: composing notifications rather than only reading them.
+    "send_notification",
+    "broadcast_notification",
+    # Declared here because a route or a role template already required them
+    # while the master set did not list them, which made each unassignable: the
+    # Roles page only offers what this set contains, so no custom role could
+    # ever be given them and only an admin (who bypasses the check) could use
+    # the endpoint.
+    "activate_user",
+    "deactivate_user",
+    "sign_up",
 }
 
 # Permission templates for different roles
@@ -130,6 +157,10 @@ MISSIONER_PERMISSIONS = {
     "archive_personal_mission",
     "list_notifications",
     "mark_notification_read",
+    # Any user must be able to report content they can see, and to ask for
+    # their own account to be erased.
+    "create_content_report",
+    "request_own_deletion",
 }
 
 STAFF_PERMISSIONS = MISSIONER_PERMISSIONS | {
@@ -163,11 +194,19 @@ STAFF_PERMISSIONS = MISSIONER_PERMISSIONS | {
     "list_jia_participants",
     "delete_jia_participant",
     "upload_souls",
+    # Staff work the report queue; the erasure lifecycle stays admin-only.
+    "list_content_reports",
+    "view_content_report",
+    "review_content_report",
+    "view_moderation_stats",
+    # Sending to named users. Broadcasting to a whole audience stays
+    # admin-only.
+    "send_notification",
 }
 
 ADMIN_PERMISSIONS = STAFF_PERMISSIONS | {
     "view_user",
-    "list_users"
+    "list_users",
     "add_user",
     "update_user",
     "delete_user",
@@ -185,12 +224,24 @@ ADMIN_PERMISSIONS = STAFF_PERMISSIONS | {
     "view_admin_stats",
     "view_missioner_stats",
     "view_auditlog",
-    "list_permissions"
+    "list_permissions",
     "delete_jia_participant",
     "view_auditlog",
     "list_auditlogs",
     "flag_log_suspicious",
     "unflag_log_suspicious",
+    # Account erasure oversight: who is pending deletion, and holding or
+    # cancelling one.
+    "view_user_deletion",
+    "cancel_user_deletion",
+    "set_legal_hold",
+    "remove_legal_hold",
+    # Fanning out to a whole audience, not just named recipients.
+    "broadcast_notification",
+    # Required by /users/activate/{id}/ and /users/deactivate/{id}/, which
+    # previously demanded a permission no role declared.
+    "activate_user",
+    "deactivate_user",
 }
 
 EXEC_PERMISSIONS = {
@@ -226,6 +277,10 @@ EXEC_PERMISSIONS = {
     "sync_changes",
     "list_notifications",
     "mark_notification_read",
+    # Read-only oversight: exec sees the queue and the figures, reviews nothing.
+    "list_content_reports",
+    "view_content_report",
+    "view_moderation_stats",
 }
 
 SUPERUSER_PERMISSIONS = ALL_PERMISSIONS

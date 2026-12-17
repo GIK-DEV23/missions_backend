@@ -8,11 +8,17 @@ from souls.constants import JourneyStage
 from testimonies import services
 from testimonies.constants import ReviewStatus, SubmissionVisibility
 from users.constants import GenderType, AgeGroupCategory
+from users.models import User
 
 
 class ClientIdTests(TestCase):
     def _make_soul(self, client_id=None):
-        return soul_services.create_soul({
+        user = User.objects.create_user(
+            email="t-soul-{}@example.com".format(uuid.uuid4().hex[:8]),
+            password="pass1234",
+            username="tsoul{}".format(uuid.uuid4().hex[:8]),
+        )
+        return soul_services.create_soul(user, {
             "first_name": "Jane",
             "last_name": "Doe",
             "phone_number": "+254700000001",
@@ -109,3 +115,28 @@ class ReviewWorkflowTests(TestCase):
         })
         self.assertEqual(testimony.personal_mission_id, pm.id)
         self.assertTrue(testimony.is_personal)
+
+
+class PersonalTestimonyListTests(TestCase):
+    def test_staff_list_hides_other_users_personal_testimonies(self):
+        from testimonies import selectors
+        from testimonies.models import Testimony
+        from users.models import Role, User
+
+        owner = User.objects.create_user(
+            email="t-owner@example.com", password="pass1234", username="towner"
+        )
+        staff_user = User.objects.create_user(
+            email="t-staff@example.com", password="pass1234", username="tstaff"
+        )
+        staff_role, _ = Role.objects.get_or_create(name="staff", defaults={"permissions": []})
+        staff_user.roles.add(staff_role)
+        personal = Testimony.objects.create(
+            title="Private", content="C", user=owner, is_personal=True
+        )
+        official = Testimony.objects.create(
+            title="Public", content="C", user=owner, is_personal=False
+        )
+        ids = set(selectors.testimonies_list(staff_user).values_list("id", flat=True))
+        self.assertIn(official.id, ids)
+        self.assertNotIn(personal.id, ids)

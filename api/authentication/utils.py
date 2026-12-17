@@ -6,7 +6,8 @@ from typing import Dict, Optional, Tuple
 from django.conf import settings
 
 from authentication.backends import get_backend
-from users.models import User, AuthProvider, UserAuthProvider, Role
+from base.utils.exceptions import ForbiddenError
+from users.models import User, AuthProvider, UserAuthProvider
 from users.services import get_or_create_template_role
 
 
@@ -125,12 +126,15 @@ def authenticate_social_user(
     ).first()
 
     if user_auth:
-        # User already exists with this provider
+        if not user_auth.user.is_active:
+            raise ForbiddenError("User account is disabled")
         user_auth.mark_as_used()
         return user_auth.user, False
 
     # Check if user exists with this email
     user = User.objects.filter(email=email).first()
+    if user is not None and not user.is_active:
+        raise ForbiddenError("User account is disabled")
     created = False
 
     # Extract name data from provider data

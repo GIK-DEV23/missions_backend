@@ -1,16 +1,18 @@
 """
 Authentication backend registry system.
 """
-from typing import Dict, Optional, Type
+from typing import Dict, Optional, Type, TypeVar
 
 from authentication.backends.base import AuthBackend
 from authentication.constants import AuthBackendType, config_dict
+
+BackendT = TypeVar("BackendT", bound=AuthBackend)
 
 # Global registry of authentication backends
 registry: Dict[str, Type[AuthBackend]] = {}
 
 
-def register_backend(backend_class: Type[AuthBackend]) -> Type[AuthBackend]:
+def register_backend(backend_class: Type[BackendT]) -> Type[BackendT]:
     """
     Register an authentication backend with the system.
 

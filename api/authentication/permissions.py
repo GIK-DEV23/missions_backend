@@ -29,6 +29,8 @@ class JWTCustomAuth(HttpBearer):
             user = User.objects.get(id=user_data["provider_user_id"])
         except User.DoesNotExist:
             return None
+        if not user.is_active:
+            return None
         request.user = user
         return user
 

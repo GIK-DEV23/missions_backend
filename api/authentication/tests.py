@@ -1,12 +1,149 @@
-from django.core import mail
-from django.test import TestCase
-from django.utils import timezone
+from unittest.mock import MagicMock, patch
 from datetime import timedelta
 
+from django.core import mail
+from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.utils import timezone
+
 from authentication import services
+from authentication.backends.google import (
+    GoogleAuthBackend,
+    credential_kwarg_for_token,
+)
 from authentication.models import PasswordResetToken
-from base.utils.exceptions import CustomValidationError
-from users.models import User
+from authentication.permissions import JWTCustomAuth
+from authentication.utils import authenticate_social_user, get_auth_for_user
+from base.utils.exceptions import CustomValidationError, ForbiddenError
+from users.models import AuthProvider, User, UserAuthProvider
+
+
+class GoogleTokenKindTests(SimpleTestCase):
+    def test_jwt_is_verified_as_id_token(self):
+        jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIn0.signature"
+        self.assertEqual(credential_kwarg_for_token(jwt), "id_token")
+
+    def test_opaque_google_access_token_uses_userinfo(self):
+        self.assertEqual(
+            credential_kwarg_for_token("ya29.a0AfH6SMBexample"),
+            "access_token",
+        )
+
+
+class GoogleAuthBackendTests(SimpleTestCase):
+    def setUp(self):
+        self.backend = GoogleAuthBackend(
+            config={"client_id": "our-client.apps.googleusercontent.com"}
+        )
+
+    @patch("authentication.backends.google.id_token.verify_oauth2_token")
+    def test_id_token_requires_verified_email(self, verify):
+        verify.return_value = {
+            "sub": "google-sub",
+            "email": "a@example.com",
+            "email_verified": False,
+        }
+        ok, _, err = self.backend._authenticate_with_id_token("jwt")
+        self.assertFalse(ok)
+        self.assertEqual(err, "Google email is not verified")
+
+    @patch("authentication.backends.google.requests.get")
+    def test_access_token_rejects_foreign_audience(self, get):
+        tokeninfo = MagicMock()
+        tokeninfo.json.return_value = {
+            "azp": "other-app.apps.googleusercontent.com",
+            "aud": "other-app.apps.googleusercontent.com",
+            "sub": "google-sub",
+        }
+        get.return_value = tokeninfo
+        ok, _, err = self.backend._authenticate_with_access_token("ya29.x")
+        self.assertFalse(ok)
+        self.assertIn("not issued to this application", err)
+        get.assert_called_once()
+
+    @patch("authentication.backends.google.requests.get")
+    def test_access_token_accepts_our_azp_when_email_verified(self, get):
+        tokeninfo = MagicMock()
+        tokeninfo.json.return_value = {
+            "azp": "our-client.apps.googleusercontent.com",
+            "aud": "https://www.googleapis.com/oauth2/v3/userinfo",
+            "sub": "google-sub",
+            "email_verified": "true",
+        }
+        userinfo = MagicMock()
+        userinfo.json.return_value = {
+            "sub": "google-sub",
+            "email": "a@example.com",
+            "email_verified": True,
+            "given_name": "Ada",
+        }
+        get.side_effect = [tokeninfo, userinfo]
+        ok, data, err = self.backend._authenticate_with_access_token("ya29.x")
+        self.assertTrue(ok)
+        self.assertIsNone(err)
+        self.assertEqual(data["email"], "a@example.com")
+
+    @patch("authentication.backends.google.requests.get")
+    @patch("authentication.backends.google.id_token.verify_oauth2_token")
+    def test_jwt_access_token_falls_back_to_introspection(self, verify, get):
+        verify.side_effect = ValueError("Token is not an ID token")
+        tokeninfo = MagicMock()
+        tokeninfo.json.return_value = {
+            "azp": "our-client.apps.googleusercontent.com",
+            "aud": "our-client.apps.googleusercontent.com",
+            "sub": "google-sub",
+        }
+        userinfo = MagicMock()
+        userinfo.json.return_value = {
+            "sub": "google-sub",
+            "email": "a@example.com",
+            "email_verified": True,
+        }
+        get.side_effect = [tokeninfo, userinfo]
+        request = RequestFactory().post("/api/auth/social")
+        ok, data, err = self.backend.authenticate(request, id_token="a.b.c")
+        self.assertTrue(ok)
+        self.assertIsNone(err)
+        self.assertEqual(data["provider_user_id"], "google-sub")
+
+
+class DisabledAccountAuthTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="google-user@example.com",
+            password="pass1234",
+            username="googleuser",
+            first_name="Google",
+            last_name="User",
+        )
+        self.provider = AuthProvider.objects.create(
+            name="google",
+            display_name="Google",
+            backend_class="authentication.backends.google.GoogleAuthBackend",
+        )
+        UserAuthProvider.objects.create(
+            user=self.user,
+            provider=self.provider,
+            provider_user_id="google-sub-1",
+            provider_email=self.user.email,
+        )
+
+    def test_social_login_rejects_inactive_user_linked_by_sub(self):
+        self.user.is_active = False
+        self.user.save(update_fields=["is_active"])
+        with self.assertRaises(ForbiddenError):
+            authenticate_social_user(
+                "google", "google-sub-1", "google-user@example.com", {}
+            )
+
+    def test_jwt_auth_rejects_inactive_user(self):
+        tokens = get_auth_for_user(self.user)
+        self.user.is_active = False
+        self.user.save(update_fields=["is_active"])
+        request = RequestFactory().get(
+            "/api/users/me/",
+            HTTP_AUTHORIZATION="Bearer {}".format(tokens["access_token"]),
+        )
+        self.assertIsNone(JWTCustomAuth().authenticate(request, tokens["access_token"]))
 
 
 class PasswordResetTests(TestCase):

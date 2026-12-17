@@ -112,6 +112,24 @@ def get_soul_by_client_id(client_id):
         raise NotFoundError("Soul with client_id {} does not exist".format(client_id))
 
 
+def _is_privileged_lister(user) -> bool:
+    return (
+        user.is_superuser or
+        has_role_type("admin", user=user) or
+        has_role_type("superadmin", user=user) or
+        has_role_type("staff", user=user) or
+        has_role_type("executive", user=user)
+    )
+
+
+def souls_visible_on_list(user):
+    """Org lists hide other people's personal souls, matching sync visibility."""
+    qs = Soul.objects.filter(deleted_at__isnull=True)
+    if _is_privileged_lister(user):
+        return qs.filter(Q(is_personal=False) | Q(user=user))
+    return qs.filter(user=user)
+
+
 def list_souls(
     user,
     filters: Optional[Dict[str, Any]] = None,
@@ -125,17 +143,7 @@ def list_souls(
         sort_by = 'uploaded_at'
     if isinstance(sort_by, Enum):
         sort_by = sort_by.value
-    qs = Soul.objects.filter(deleted_at__isnull=True)
-    # Superusers and users with admin/staff/executive roles can see all souls
-    is_special_user = (
-        user.is_superuser or
-        has_role_type("admin", user=user) or
-        has_role_type("superadmin", user=user) or
-        has_role_type("staff", user=user) or
-        has_role_type("executive", user=user)
-    )
-    if not is_special_user:
-        qs = qs.filter(user=user)
+    qs = souls_visible_on_list(user)
     qs = apply_sorting(
         qs,
         sort_by=sort_by,
@@ -160,7 +168,7 @@ def souls_stats(user, filters: Optional[Dict[str, Any]] = None):
     from django.db.models.functions import TruncMonth
     from django.db.models import Count
 
-    qs = Soul.objects.filter(deleted_at__isnull=True)
+    qs = souls_visible_on_list(user)
     if filters:
         qs = SoulFilter(filters, queryset=qs).qs
     total_souls = qs.count()

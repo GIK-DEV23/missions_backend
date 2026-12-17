@@ -15,7 +15,7 @@ class Soul(BaseModel):
     client_id = client_id_field()
     first_name = models.CharField(max_length=100)
     last_name = models.CharField(max_length=100, blank=True, default="")
-    phone_number = PhoneNumberField()
+    phone_number = PhoneNumberField(null=True, blank=True, help_text="Optional for minors (age 0-17) per child-safety data minimisation")
     location = models.ForeignKey("missions.Location", on_delete=models.SET_NULL, null=True, blank=True, related_name='souls')
     status = models.CharField(max_length=50, choices=JourneyStage.choices, default=JourneyStage.NEW_BELIEVER)
     contact_outcome = models.CharField(max_length=30, choices=ContactOutcome.choices, null=True, blank=True)
@@ -25,6 +25,12 @@ class Soul(BaseModel):
     is_personal = models.BooleanField(default=False)
     user = models.ForeignKey("users.User", on_delete=models.PROTECT, null=True, blank=True, related_name='souls')
     description = models.CharField(max_length=250, null=True, blank=True)
+    church = models.CharField(
+        max_length=200,
+        null=True,
+        blank=True,
+        help_text="Church this soul is connected to, if known",
+    )
     gender = models.CharField(max_length=50, choices=GenderType.choices)
     age_group = models.CharField(max_length=30, choices=AgeGroupCategory.choices)
     uploaded_at = models.DateTimeField(null=True, blank=True)
@@ -54,7 +60,31 @@ class Soul(BaseModel):
         indexes = [
             models.Index(fields=['phone_number']),
         ]
-        unique_together = ('first_name', 'last_name', 'phone_number', 'user', 'mission')
+        # Uniqueness is conditional on the phone being present.
+        #
+        # The original key was (first_name, last_name, phone_number, user,
+        # mission). When phone became optional for minors it was replaced by
+        # (first_name, last_name, user, mission) — which is STRICTLY TIGHTER,
+        # because the phone was the field distinguishing two people who share a
+        # name. That rejected the second "John Doe" an evangelist recorded on a
+        # mission even when the two had different numbers.
+        #
+        # This restores the original behaviour for souls that have a phone, and
+        # imposes no uniqueness at all on those that do not — which is the case
+        # minors are in by design, and where a hard constraint would block two
+        # genuinely different children with the same name.
+        #
+        # Phone-less duplicates are therefore not caught by the database.
+        # _find_possible_duplicate() in services.py only matches on phone, so it
+        # cannot cover them either; a name-based advisory check is the gap left
+        # open here deliberately rather than guessed at.
+        constraints = [
+            models.UniqueConstraint(
+                fields=['first_name', 'last_name', 'phone_number', 'user', 'mission'],
+                condition=models.Q(phone_number__isnull=False),
+                name='uniq_soul_name_phone_user_mission_when_phone_set',
+            ),
+        ]
 
     def get_full_name(self):
         return "{} {}".format(self.first_name, self.last_name).strip()
