@@ -1,7 +1,13 @@
 name: Build & Push Image
 
-# Builds the backend image in CI (not on the tiny VM) and pushes it to
+# Builds the backend image in CI (not on the small VM) and pushes it to
 # GitHub Container Registry. Watchtower on the VM then auto-pulls :latest.
+#
+# Every push to main is a release: the next version is tagged in git
+# (patch bump by default; put #minor or #major in the commit message to bump
+# those instead), a GitHub Release is created, and the image is tagged:
+#   latest, v1.4.2, 1.4.2, 1.4, sha-abc1234
+# To run a specific version on the server, pin the image to e.g. :v1.4.2.
 on:
   push:
     branches:
@@ -10,19 +16,43 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }} # e.g. paulwritescode/missions_backend
+  IMAGE_NAME: ${{ github.repository }}
+
+# One release at a time, so two quick merges cannot claim the same version.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-and-push:
     name: Build and push to GHCR
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write   # create the git tag and GitHub Release
       packages: write
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all tags, to find the last version
+
+      - name: Work out the next version
+        id: version
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          last=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n1)
+          last=${last:-v0.0.0}
+          IFS=. read -r major minor patch <<< "${last#v}"
+          case "$MESSAGE" in
+            *"#major"*) major=$((major + 1)); minor=0; patch=0 ;;
+            *"#minor"*) minor=$((minor + 1)); patch=0 ;;
+            *)          patch=$((patch + 1)) ;;
+          esac
+          next="v${major}.${minor}.${patch}"
+          echo "Last version: $last, next: $next"
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -42,10 +72,13 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ steps.img.outputs.name }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,format=long
+            type=raw,value=${{ steps.version.outputs.tag }}
+            type=semver,pattern={{version}},value=${{ steps.version.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.tag }}
+            type=sha
 
-      # The OCI server is Ampere ARM (arm64); build for both so the image also
-      # still runs on x86 hosts. QEMU emulates arm64 on the x86 runner.
+      # Build for both, so the image runs on x86 (AWS t3, Oracle E2) and ARM
+      # (AWS t4g, Oracle A1). QEMU emulates arm64 on the x86 runner.
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -62,3 +95,14 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Tag only after the image is pushed, so every version has an image.
+      # Tags pushed with GITHUB_TOKEN do not start other workflows (no loop).
+      - name: Tag the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "$TAG"
+          gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag
