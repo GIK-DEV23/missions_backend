@@ -1,0 +1,28 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+# All OCIDs below are in ~/.oci/config once you have created an API key.
+
+tenancy_ocid = "ocid1.tenancy.oc1..aaaa..."
+region       = "af-johannesburg-1" # your HOME region (Profile menu -> Tenancy)
+
+# Lock SSH to your own IP once things work (curl -s ifconfig.me).
+# allowed_ssh_cidrs = ["203.0.113.5/32"]
+
+# Defaults: Ampere ARM, 1 OCPU / 6 GB RAM, 50 GB boot + 50 GB data disk.
+# That is a quarter of the Always Free compute (4 OCPU / 24 GB in total) and
+# half its 200 GB storage, leaving room for another server.
+# instance_ocpus      = 1
+# instance_memory_gb  = 6
+# data_volume_size_gb = 50
+
+# Deploy into a compartment you already made instead of creating "gik".
+# compartment_ocid = "ocid1.compartment.oc1..aaaa..."
+
+# ssh_public_key_path = "~/.ssh/id_ed25519.pub"
+
+# Fallback if A1 keeps failing with "Out of host capacity": the always-free
+# AMD micro VM (1 GB RAM, x86). Works, but slow; Ansible adds swap.
+# instance_shape = "VM.Standard.E2.1.Micro"
+
+# The public IP is reserved (default): it stays yours across reboots and
+# server rebuilds, so DNS records never need changing. Uses 1 of the 2 free.
+# reserved_public_ip = false   # ephemeral: released if the server is deleted

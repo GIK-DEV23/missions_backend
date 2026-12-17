@@ -1,0 +1,30 @@
+# Managed by Ansible (infra/ansible/roles/app). Production-only changes on
+# top of docker-compose.yaml; compose merges this file in automatically.
+services:
+  # Only nginx should face the internet. The base file publishes Postgres,
+  # Redis and Django on host ports, which Docker opens past the host firewall.
+  # `!reset` (compose 2.24+) removes them; containers still reach each other
+  # over the compose network.
+  db:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  backend:
+    ports: !reset []
+
+  # Production nginx config from Ansible (/etc/gik/nginx/nginx.conf): HTTPS
+  # once a certificate exists. It still includes the repo's
+  # nginx-locations.conf, so routes stay defined in one place.
+  nginx:
+    command: ["nginx", "-c", "/etc/gik/nginx/nginx.conf", "-g", "daemon off;"]
+    volumes:
+      - /etc/gik/nginx:/etc/gik/nginx:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /var/www/certbot:/var/www/certbot:ro
+{% if (vault_ghcr_token | default('')) | length > 0 %}
+
+  # Lets Watchtower pull the private image with the deploy user's GHCR login.
+  watchtower:
+    volumes:
+      - /home/{{ deploy_user }}/.docker/config.json:/config.json:ro
+{% endif %}

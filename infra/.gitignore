@@ -1,0 +1,24 @@
+# --- Terraform ---
+# State holds resource IDs and can hold secrets: never commit it.
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.*
+terraform/*.tfvars
+!terraform/*.tfvars.example
+terraform/crash.log
+# .terraform.lock.hcl is ignored by the repo-root .gitignore; versions.tf pins providers.
+
+# --- Ansible ---
+ansible/inventory/hosts.ini
+ansible/group_vars/all/vault.yml
+ansible/.vault_pass
+*.retry
+ansible/group_vars/all/access.yml
+
+# --- Terraform (AWS fallback) ---
+terraform-aws/.terraform/
+terraform-aws/*.tfstate
+terraform-aws/*.tfstate.*
+terraform-aws/*.tfvars
+!terraform-aws/*.tfvars.example
+ansible/inventory/hosts-aws.ini
