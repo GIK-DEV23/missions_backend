@@ -1,0 +1,60 @@
+# Formats (first run only) and mounts the Terraform-made data volume at
+# {{ data_mount }}. Docker, Postgres, uploads and backups all live there.
+# Skipped when data_volume_device is empty (e.g. a local test VM).
+
+- name: Wait for the data volume to be attached
+  ansible.builtin.wait_for:
+    path: "{{ data_volume_device }}"
+    timeout: 300
+
+- name: Resolve the volume's device
+  ansible.builtin.command: readlink -f {{ data_volume_device }}
+  register: storage_device
+  changed_when: false
+
+- name: Check whether the volume has a filesystem
+  ansible.builtin.command: blkid -o value -s TYPE {{ storage_device.stdout }}
+  register: storage_fstype
+  changed_when: false
+  failed_when: storage_fstype.rc not in [0, 2] # 2 = no filesystem yet
+
+# Only ever runs on a blank volume, so re-runs never wipe data.
+- name: Format the volume (blank volume only)
+  when: storage_fstype.stdout == ""
+  ansible.builtin.command: mkfs.ext4 -L gikdata {{ storage_device.stdout }}
+  changed_when: true
+
+- name: Read the volume's UUID
+  ansible.builtin.command: blkid -o value -s UUID {{ storage_device.stdout }}
+  register: storage_uuid
+  changed_when: false
+
+- name: Create the mount point
+  ansible.builtin.file:
+    path: "{{ data_mount }}"
+    state: directory
+    mode: "0755"
+
+# nofail: the VM still boots if the volume is ever detached.
+- name: Mount the volume on boot
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: "\\s{{ data_mount }}\\s"
+    line: "UUID={{ storage_uuid.stdout }} {{ data_mount }} ext4 defaults,nofail 0 2"
+  register: storage_fstab
+
+- name: Check whether the volume is mounted
+  ansible.builtin.command: findmnt {{ data_mount }}
+  register: storage_mounted
+  changed_when: false
+  failed_when: false
+
+- name: Reload systemd's view of fstab # noqa: no-handler (must happen before the mount below)
+  when: storage_fstab is changed
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Mount the volume now # noqa: command-instead-of-module (mount module is not in ansible-core)
+  when: storage_mounted.rc != 0
+  ansible.builtin.command: mount {{ data_mount }}
+  changed_when: true

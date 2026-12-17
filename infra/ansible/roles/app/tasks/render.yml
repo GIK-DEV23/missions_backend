@@ -1,0 +1,53 @@
+# Writes the server's config for the current HTTPS state (app_tls_ready) and
+# reconciles the stack. Included twice on the run that first gets a
+# certificate: once over HTTP, once more to switch to HTTPS.
+
+- name: Write the production .env
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ app_dir }}/.env"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0600"
+
+# Untracked, so the deploy workflow's `git reset --hard` leaves it alone, and
+# `docker compose` picks it up automatically.
+- name: Write the production compose override
+  ansible.builtin.template:
+    src: docker-compose.override.yaml.j2
+    dest: "{{ app_dir }}/docker-compose.override.yaml"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0644"
+
+- name: Write the production nginx config
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: /etc/gik/nginx/nginx.conf
+    mode: "0644"
+  register: app_nginx_conf
+
+- name: Create the frontend build directory nginx serves
+  ansible.builtin.file:
+    path: "{{ app_dir }}/frontend/dist"
+    state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0755"
+
+# Compose only recreates containers whose image, config or .env changed.
+- name: Start the stack
+  become: true
+  become_user: "{{ deploy_user }}"
+  ansible.builtin.command:
+    cmd: docker compose up -d --pull always --remove-orphans --wait --wait-timeout 300
+    chdir: "{{ app_dir }}"
+  register: app_compose_up
+  changed_when: app_compose_up.stderr is search('Creat|Recreat|Start|Pull complete')
+
+# nginx's config is a mounted directory, so a changed file needs a reload,
+# not a new container.
+- name: Reload nginx with the new config # noqa: no-handler (must apply before certbot runs, not at play end)
+  when: app_nginx_conf is changed
+  ansible.builtin.command: docker exec missions_nginx nginx -s reload
+  changed_when: true

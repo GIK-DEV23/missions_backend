@@ -132,7 +132,7 @@ else:
     ALLOWED_HOSTS = config("ALLOWED_HOSTS", cast=Csv())
 
 CORS_EXPOSE_HEADERS = ("link",)
-CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", ["https://*.127.0.0.1"])
+CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="https://*.127.0.0.1", cast=Csv())
 
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
@@ -177,7 +177,12 @@ USE_TZ = True
 
 # Trust the nginx proxy
 USE_X_FORWARDED_HOST = True
-# SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+# nginx sets X-Forwarded-Proto on every proxied request (overwriting anything
+# the client sent), so Django can trust it to know the request was HTTPS.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+# Send session/CSRF cookies over HTTPS only. Turned on by the server's .env
+# once the site has a certificate (infra/ansible sets it).
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = config("HTTPS_ONLY_COOKIES", default=False, cast=bool)
 
 AUTH_USER_MODEL = "users.User"
 ADMIN_URL = config("ADMIN_URL", "admin/")
