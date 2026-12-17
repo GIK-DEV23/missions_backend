@@ -27,6 +27,7 @@ dependencies = [
     "pytz (>=2025.2,<2026.0)",
     "pandas (>=2.3.3,<3.0.0)",
     "django-redis (>=6.0.0,<7.0.0)",
+    "django-storages[s3] (>=1.14,<2.0)",
 ]
 
 
