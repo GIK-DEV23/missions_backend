@@ -75,8 +75,11 @@ def login(request, data: LoginRequest):
     if not user.is_active:
         raise HttpError(403, "User account is disabled")
 
-    # Generate authentication data
+    is_first_login = user.last_login is None
     auth_data = get_auth_for_user(user)
+    auth_data["is_new_user"] = is_first_login
+    if is_first_login:
+        User.objects.update_last_login(user)
 
     if not user.is_staff:
         return auth_data
@@ -171,8 +174,11 @@ def social_auth(request, data: SocialAuthRequest):
     if not user.is_active:
         raise HttpError(403, "User account is disabled")
 
+    is_first_login = created or user.last_login is None
     auth_data = get_auth_for_user(user)
-    response_data = {**auth_data, "is_new_user": created}
+    if user.last_login is None:
+        User.objects.update_last_login(user)
+    response_data = {**auth_data, "is_new_user": is_first_login}
 
     return response_data
 
