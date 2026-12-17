@@ -1,11 +1,17 @@
+import io
+import json
+
 from django.http import JsonResponse
+from django.http.multipartparser import MultiPartParser, MultiPartParserError
 from ninja import Router, Query, Form
+from ninja.errors import ValidationError as NinjaValidationError
+from pydantic import ValidationError as PydanticValidationError
 
 from authentication import schemas as auth_schemas
 from authentication.permissions import jwt_auth
 from base.api import paginate_response
 from base.schemas import DetailOut
-from base.utils.exceptions import NotFoundError
+from base.utils.exceptions import CustomValidationError, NotFoundError
 from moderation import schemas as moderation_schemas
 from moderation import selectors as moderation_selectors
 from moderation import services as moderation_services
@@ -41,12 +47,79 @@ def get_own_stats_api(request, params: schemas.MeStatsQuery = Query(...)):
 @router.patch(
     "/me/",
     response={200: schemas.UserProfileOut, 400: DetailOut},
-    auth=jwt_auth
+    auth=jwt_auth,
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "application/json": {
+                    "schema": schemas.UserProfileUpdate.model_json_schema(),
+                },
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "profile_photo": {"type": "string", "format": "binary"},
+                            "preferred_username": {"type": "string"},
+                            "phone_number": {"type": "string"},
+                            "church": {"type": "string"},
+                            "bio": {"type": "string"},
+                            "emergency_contact_name": {"type": "string"},
+                            "emergency_contact_phone": {"type": "string"},
+                            "saved_partner": {"type": "string", "description": "JSON object"},
+                        },
+                    },
+                },
+            },
+        },
+    },
 )
-def update_own_profile_api(request, profile_in: schemas.UserProfileUpdate):
-    """Self-serve: update the caller's own profile. Never touches other users."""
-    user = services.update_own_profile(request.user, profile_in.dict(exclude_unset=True))
+def update_own_profile_api(request):
+    """Self-serve: update the caller's own profile. Never touches other users.
+
+    Send JSON (as before), or multipart/form-data to also change the photo:
+    a `profile_photo` file plus any of the text fields (`saved_partner` as a
+    JSON string). Only the fields sent are changed.
+    """
+    data, profile_photo = _read_profile_update(request)
+    try:
+        profile_in = schemas.UserProfileUpdate.model_validate(data)
+    except PydanticValidationError as e:
+        raise NinjaValidationError(e.errors(include_url=False, include_context=False, include_input=False))
+    update = profile_in.dict(exclude_unset=True)
+    if profile_photo is not None:
+        update["profile_photo"] = profile_photo
+    user = services.update_own_profile(request.user, update)
     return 200, schemas.UserProfileOut(**user.to_dict(request))
+
+
+def _read_profile_update(request):
+    """Return (fields, photo) from a JSON or multipart PATCH body.
+
+    Django only parses multipart bodies for POST, so PATCH is parsed here.
+    """
+    if request.content_type == "multipart/form-data":
+        try:
+            fields, files = MultiPartParser(
+                request.META, io.BytesIO(request.body), request.upload_handlers, request.encoding
+            ).parse()
+        except MultiPartParserError:
+            raise CustomValidationError("Cannot parse multipart body.")
+        data = {key: fields.get(key) for key in fields}
+        if isinstance(data.get("saved_partner"), str):
+            try:
+                data["saved_partner"] = json.loads(data["saved_partner"]) if data["saved_partner"] else None
+            except ValueError:
+                raise CustomValidationError("saved_partner must be a JSON object.")
+        return data, files.get("profile_photo")
+    if not request.body:
+        return {}, None
+    try:
+        data = json.loads(request.body)
+    except ValueError:
+        raise CustomValidationError("Cannot parse request body.")
+    if not isinstance(data, dict):
+        raise CustomValidationError("Request body must be a JSON object.")
+    return data, None
 
 
 @router.get(
