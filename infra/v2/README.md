@@ -226,6 +226,27 @@ script refuses private keys.
 
 ---
 
+## Domains: who serves what
+
+| Name | Served by | Notes |
+|---|---|---|
+| `api.godinkenyamissions.com` | this server: Django (API, `/admin/`, static, media) | |
+| `godinkenyamissions.com`, `www.` | **gik-web**: Vercel for now; the server can run it as a container | the bare domain redirects to `www.` while the site is on Vercel (`app_web_external_url`) |
+| `manage.godinkenyamissions.com` | **missions-web-admin**: Vercel for now; the server can run it as a container | |
+
+`/admin/` and `/api/` on the main domain redirect to `api.` for old links and clients.
+
+**The HTTPS certificate follows DNS.** Each run, Ansible checks which names
+point at the server and requests the certificate for exactly those. A name
+hosted elsewhere (Vercel issues its own) is left off, so renewals never fail
+on it. After changing an A record or CNAME, re-run the playbook.
+
+**Moving a frontend from Vercel to this server:** its repo has a
+`feat/docker-deploy` branch with a Dockerfile and CI that builds and tags the
+image and pushes it to GHCR. Merge that branch, set `app_web_image` /
+`app_admin_image` in `group_vars/all/main.yml`, re-run the playbook, then
+point the DNS record at the server and re-run once more for the certificate.
+
 ## Docker context: run `docker` commands against the server from your laptop
 
 A Docker context makes your local `docker` CLI talk to the server's Docker

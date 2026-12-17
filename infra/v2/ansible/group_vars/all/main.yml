@@ -49,14 +49,32 @@ ghcr_user: ""
 # ".godinkenyamissions.com"), so a new subdomain needs no change there.
 app_base_domain: godinkenyamissions.com
 
-# Names on the HTTPS certificate (and nginx's server_name). Let's Encrypt
-# wildcards need DNS-provider API access, so names are listed explicitly: add
-# api.godinkenyamissions.com here when it exists, give it a DNS A record, and
-# re-run the playbook to extend the certificate. Empty = IP only, no HTTPS.
-app_domains:
-  - godinkenyamissions.com
-  - www.godinkenyamissions.com
-  - api.godinkenyamissions.com
+# Who serves which name. Each name needs a DNS A record pointing at the server;
+# re-run the playbook after adding one to extend the certificate (Let's Encrypt
+# wildcards need DNS-provider API access, so names are listed explicitly).
+#   api.     Django: API, Django admin, static, media
+#   @, www   public website (gik-web)
+#   manage.  admin dashboard (missions-web-admin)
+app_api_domain: "api.{{ app_base_domain }}"
+app_web_domains:
+  - "{{ app_base_domain }}"
+  - "www.{{ app_base_domain }}"
+app_manage_domain: "manage.{{ app_base_domain }}"
+
+# Names on the HTTPS certificate (and nginx's server_name).
+app_domains: "{{ app_web_domains + [app_api_domain, app_manage_domain] }}"
+
+# Frontend images, built and pushed by each frontend repo's CI. Leave one empty
+# until its first image exists: compose cannot start (and `docker compose pull`
+# in the backend's deploy fails) for an image that is not there yet.
+app_web_image: ""     # ghcr.io/godinkenyadev-ops/gik-web:latest
+app_admin_image: ""   # ghcr.io/godinkenyadev-ops/missions-web-admin:latest
+# While the website is hosted elsewhere (app_web_image empty), send visitors
+# of the web names that still point here to it. Empty = a "not deployed" page.
+app_web_external_url: "https://www.{{ app_base_domain }}"   # gik-web on Vercel, for now
+# RAM caps: the server has 1 GB. Next.js SSR needs ~100 MB; static nginx ~5 MB.
+app_web_mem_limit: 256m
+app_admin_mem_limit: 32m
 
 # Optional: Let's Encrypt account email (vault.yml). Empty registers without one.
 letsencrypt_email: "{{ vault_letsencrypt_email | default('') }}"
@@ -66,7 +84,12 @@ app_hsts_max_age: 86400
 
 # Derived; app_tls_ready is set by the app role once a certificate exists.
 app_scheme: "{{ 'https' if (app_tls_ready | default(false)) else 'http' }}"
-app_origins: "{{ app_domains | map('regex_replace', '^', app_scheme ~ '://') | join(',') }}"
+# Extra browser origins allowed to call the API, e.g. a frontend's Vercel URL
+# ("https://gik-web.vercel.app"). Our own domains are always allowed.
+app_extra_cors_origins: []
+app_origins: >-
+  {{ (app_domains | map('regex_replace', '^', 'https://') | list
+      + app_extra_cors_origins) | unique | join(',') }}
 
 # Non-secret .env values. Secrets live in vault.yml under vault_app_env; both
 # dicts are merged (vault wins) into the server's .env.
@@ -85,9 +108,8 @@ app_env:
   DATABASE_HOST: db
   DATABASE_PORT: "5432"
   REDIS_URL: redis://redis:6379/1
-  # Must match the admin row's username (derived from the email) until PR #7
-  # (superuser_setup.py checks by email) is in the deployed image.
-  DJANGO_SUPERUSER_USERNAME: godinkenya_dev
+  # Only used as the first name when the admin is first created.
+  DJANGO_SUPERUSER_USERNAME: admin
   # CI pushes to ghcr.io/<repo owner, lowercased>/missions_backend.
   BACKEND_IMAGE: ghcr.io/gik-dev23/missions_backend:latest
   WATCHTOWER_INTERVAL: "60"

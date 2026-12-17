@@ -12,15 +12,38 @@ services:
   backend:
     ports: !reset []
 
-  # Production nginx config from Ansible (/etc/gik/nginx/nginx.conf): HTTPS
-  # once a certificate exists. It still includes the repo's
-  # nginx-locations.conf, so routes stay defined in one place.
+  # Production nginx config from Ansible (/etc/gik/nginx/nginx.conf): routes
+  # each domain (api., @/www, manage.) and terminates HTTPS for all of them.
   nginx:
     command: ["nginx", "-c", "/etc/gik/nginx/nginx.conf", "-g", "daemon off;"]
     volumes:
       - /etc/gik/nginx:/etc/gik/nginx:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
       - /var/www/certbot:/var/www/certbot:ro
+{% if app_web_image %}
+
+  # Public website (gik-web, Next.js). Image built by that repo's CI; nginx
+  # proxies the bare domain and www. here. Watchtower keeps it current.
+  web:
+    image: {{ app_web_image }}
+    container_name: missions_web
+    restart: unless-stopped
+    mem_limit: {{ app_web_mem_limit }}
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+{% endif %}
+{% if app_admin_image %}
+
+  # Admin dashboard (missions-web-admin, static Vite build on nginx), served
+  # at manage. Image built by that repo's CI.
+  admin:
+    image: {{ app_admin_image }}
+    container_name: missions_admin
+    restart: unless-stopped
+    mem_limit: {{ app_admin_mem_limit }}
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+{% endif %}
 {% if (vault_ghcr_token | default('')) | length > 0 %}
 
   # Lets Watchtower pull the private image with the deploy user's GHCR login.
