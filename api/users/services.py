@@ -193,6 +193,18 @@ def activate_user(user_id: int) -> User:
     return user
 
 
+def upload_own_profile_photo(user: User, profile_photo) -> User:
+    user.profile_photo = profile_photo
+    try:
+        user.full_clean()
+        user.save()
+    except ValidationError as e:
+        raise CustomValidationError(handle_cleaning_error(e))
+    except Exception as e:
+        raise CustomValidationError("Error updating profile photo: {}".format(e))
+    return user
+
+
 def update_own_profile(user: User, data: dict) -> User:
     """Self-serve profile update — only touches fields a user may set on themselves.
 

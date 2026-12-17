@@ -1,5 +1,5 @@
 from django.http import JsonResponse
-from ninja import Router, Query, Form
+from ninja import Router, Query, Form, File, UploadedFile
 
 from authentication import schemas as auth_schemas
 from authentication.permissions import jwt_auth
@@ -46,6 +46,16 @@ def get_own_stats_api(request, params: schemas.MeStatsQuery = Query(...)):
 def update_own_profile_api(request, profile_in: schemas.UserProfileUpdate):
     """Self-serve: update the caller's own profile. Never touches other users."""
     user = services.update_own_profile(request.user, profile_in.dict(exclude_unset=True))
+    return 200, schemas.UserProfileOut(**user.to_dict(request))
+
+
+@router.post(
+    "/me/photo/",
+    response={200: schemas.UserProfileOut, 400: DetailOut},
+    auth=jwt_auth
+)
+def upload_own_photo_api(request, profile_photo: UploadedFile = File(...)):
+    user = services.upload_own_profile_photo(request.user, profile_photo)
     return 200, schemas.UserProfileOut(**user.to_dict(request))
 
 

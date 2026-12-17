@@ -1,4 +1,8 @@
+from io import BytesIO
+
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from PIL import Image
 
 from base.utils.exceptions import CustomValidationError
 from users import services
@@ -52,3 +56,14 @@ class SelfServeProfileTests(TestCase):
     def test_full_clean_rejects_invalid_data(self):
         with self.assertRaises(CustomValidationError):
             services.update_own_profile(self.user, {"phone_number": "not-a-phone-number"})
+
+    def test_upload_own_profile_photo_saves_image(self):
+        buffer = BytesIO()
+        Image.new("RGB", (8, 8), (255, 0, 0)).save(buffer, format="JPEG")
+        jpeg = SimpleUploadedFile(
+            "avatar.jpg",
+            buffer.getvalue(),
+            content_type="image/jpeg",
+        )
+        updated = services.upload_own_profile_photo(self.user, jpeg)
+        self.assertTrue(updated.profile_photo)
