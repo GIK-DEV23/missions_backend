@@ -1,13 +1,18 @@
 import datetime as dt
 import importlib
 import uuid
+from types import SimpleNamespace
 
+from django.apps import apps
+from django.db import connection
 from django.test import TestCase
 
 from base.utils.exceptions import CustomValidationError, NotFoundError
 from souls import services
 from souls.constants import JourneyStage, ContactOutcome, ProgressUpdateType, ProgressUpdateOutcome
+from souls.filters import SoulFilter
 from souls.models import Soul
+from souls.schemas import SoulCreate, SoulOut, SoulsQuery, SoulUpdate
 from users.constants import GenderType, AgeGroupCategory
 from users.models import Role, User
 
@@ -140,6 +145,39 @@ class JourneyStageAndContactOutcomeTests(TestCase):
         soul = services.create_soul(self.user, self._soul_data(contact_outcome=ContactOutcome.NOT_YET))
         updated = services.update_soul(user=self.user, soul_id=soul.id, data={"contact_outcome": ContactOutcome.NOT_YET})
         self.assertEqual(updated.contact_outcome, ContactOutcome.NOT_YET)
+
+    def test_grounded_is_canonical_for_create_update_and_filter_inputs(self):
+        for value in ("grounded", "rooted"):
+            with self.subTest(value=value):
+                payload = SoulCreate(
+                    full_name="Jane Doe",
+                    gender=GenderType.FEMALE,
+                    age_group=AgeGroupCategory.ADULT,
+                    status=value,
+                    date_added=dt.date(2026, 1, 1),
+                )
+                soul = services.create_soul(self.user, payload.dict())
+                self.assertEqual(SoulOut(**soul.to_dict()).status, "grounded")
+                update = SoulUpdate(status=value)
+                updated = services.update_soul(self.user, soul.id, update.dict(exclude_unset=True))
+                self.assertEqual(updated.status, "grounded")
+                query = SoulsQuery(status=value)
+                matches = SoulFilter({"status": query.status}, queryset=Soul.objects.all()).qs
+                self.assertIn(updated, matches)
+
+    def test_grounded_migration_changes_existing_rooted_records(self):
+        migration = importlib.import_module("souls.migrations.0016_rename_rooted_to_grounded")
+        soul = services.create_soul(self.user, self._soul_data())
+        Soul.objects.filter(id=soul.id).update(status="rooted")
+
+        schema_editor = SimpleNamespace(connection=connection)
+        migration.rename_rooted(apps, schema_editor)
+        soul.refresh_from_db()
+        self.assertEqual(soul.status, "grounded")
+
+        migration.restore_rooted(apps, schema_editor)
+        soul.refresh_from_db()
+        self.assertEqual(soul.status, "rooted")
 
     def test_status_data_migration_maps_legacy_values(self):
         migration = importlib.import_module(
