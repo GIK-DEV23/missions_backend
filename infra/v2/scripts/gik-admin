@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""gik-admin: manage who may reach the GIK server over SSH.
+
+    gik-admin list
+    gik-admin backup-key add    <key | file | ->   may pull database backups (nothing else)
+    gik-admin backup-key delete <name | key | file>
+    gik-admin deploy-key add    <key | file | ->   may SSH in as `deployer` (you, GitHub Actions)
+    gik-admin deploy-key delete <name | key | file>
+    gik-admin apply                                push saved changes to the server
+
+A key can be pasted straight in (ssh-ed25519 AAAA... jane@laptop), given as
+a .pub file, or as a file holding several keys, one per line. Each key's
+comment becomes its name; use --name to choose another.
+
+Each change is saved, then applied to the server with Ansible unless you
+pass --no-apply. Keys work from any network; removing one revokes it.
+
+Admin only: the lists live in infra/v2/ansible/group_vars/all/access.yml,
+encrypted with the Ansible vault password, and applying them needs SSH access
+to the server as `ubuntu`. Without both, this script can't read or change
+anything.
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+INFRA = Path(__file__).resolve().parent.parent
+ANSIBLE = INFRA / "ansible"
+ACCESS = ANSIBLE / "group_vars" / "all" / "access.yml"
+VAULT_PASS = ANSIBLE / ".vault_pass"
+
+PUBKEY_RE = re.compile(
+    r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com"
+    r"|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/=]{40,}( .*)?$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,62}$")
+
+EMPTY = {"access_deploy_keys": [], "access_backup_keys": []}
+
+
+def die(msg: str) -> None:
+    sys.exit(f"gik-admin: {msg}")
+
+
+# --------------------------------------------------------------------------
+# Vault password: from infra/v2/ansible/.vault_pass if present, otherwise asked
+# once and handed to ansible-vault / ansible-playbook through a private
+# temporary file that is deleted on exit.
+# --------------------------------------------------------------------------
+class Vault:
+    def __init__(self) -> None:
+        self._tmpdir = None
+        self.pass_file = None
+
+    def __enter__(self):
+        if VAULT_PASS.exists():
+            self.pass_file = str(VAULT_PASS)
+        else:
+            pw = getpass.getpass("Ansible vault password: ")
+            if not pw:
+                die("no password given")
+            self._tmpdir = tempfile.TemporaryDirectory(prefix="gik-admin-")
+            p = Path(self._tmpdir.name) / "pass"
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.write(fd, pw.encode())
+            os.close(fd)
+            self.pass_file = str(p)
+        return self
+
+    def __exit__(self, *exc):
+        if self._tmpdir:
+            self._tmpdir.cleanup()
+
+    def read(self) -> dict:
+        if not ACCESS.exists():
+            return json.loads(json.dumps(EMPTY))
+        r = subprocess.run(["ansible-vault", "decrypt", "--vault-password-file", self.pass_file,
+                            "--output", "-", str(ACCESS)], capture_output=True, text=True)
+        if r.returncode != 0:
+            die("could not decrypt access.yml (wrong vault password?)\n" + r.stderr.strip())
+        data = parse_yaml(r.stdout)
+        for k, v in EMPTY.items():
+            data.setdefault(k, list(v))
+            if data[k] is None:
+                data[k] = []
+        return data
+
+    def write(self, data: dict) -> None:
+        text = ("# Managed by infra/v2/scripts/gik-admin. Encrypted with the Ansible vault.\n"
+                "# Who may SSH in to deploy, and who may pull backups.\n"
+                + json.dumps(data, indent=2) + "\n")  # JSON is valid YAML
+        r = subprocess.run(["ansible-vault", "encrypt", "--vault-password-file", self.pass_file,
+                            "--output", str(ACCESS), "-"], input=text, capture_output=True, text=True)
+        if r.returncode != 0:
+            die("could not encrypt access.yml\n" + r.stderr.strip())
+        os.chmod(ACCESS, 0o600)
+
+
+def parse_yaml(text: str) -> dict:
+    try:
+        import yaml  # comes with Ansible
+        return yaml.safe_load(text) or {}
+    except ImportError:
+        return json.loads("\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#")))
+
+
+# --------------------------------------------------------------------------
+# Applying changes
+# --------------------------------------------------------------------------
+def run_ansible(vault: Vault, tags: str) -> None:
+    if not (ANSIBLE / "inventory" / "hosts.ini").exists():
+        die("no inventory yet: run `terraform apply` in infra/v2/terraform first")
+    print(f"\n==> ansible-playbook site.yml --tags {tags}")
+    r = subprocess.run(["ansible-playbook", "site.yml", "--tags", tags,
+                        "--vault-password-file", vault.pass_file], cwd=ANSIBLE)
+    if r.returncode != 0:
+        die("Ansible failed; the change is saved, fix the error and run `gik-admin apply`")
+
+
+# --------------------------------------------------------------------------
+# Keys (access.yml)
+# --------------------------------------------------------------------------
+def parse_keys(words: list[str]) -> list[str]:
+    """The key(s) given on the command line: a file path, `-` for stdin, or the
+    key itself (quoted or not: `ssh-ed25519 AAAA... comment`)."""
+    joined = " ".join(words).strip()
+    if joined == "-":
+        text, source = sys.stdin.read(), "stdin"
+    elif len(words) == 1 and Path(words[0]).expanduser().is_file():
+        text, source = Path(words[0]).expanduser().read_text(), words[0]
+    else:
+        text, source = joined, "the command line"
+    if "PRIVATE KEY" in text:
+        die("that is a PRIVATE key. Use the .pub file; never share the private one")
+    keys = []
+    for n, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if not PUBKEY_RE.match(line):
+            die(f"{source}, line {n}: not an OpenSSH public key "
+                "(expected 'ssh-ed25519 AAAA... comment'); nothing was changed")
+        keys.append(line)
+    if not keys:
+        die(f"no public key found in {source}")
+    return keys
+
+
+def key_body(key: str) -> str:
+    return " ".join(key.split()[:2])  # type + base64, without the comment
+
+
+def key_cmd(args, field: str, label: str, tags: str) -> None:
+    with Vault() as vault:
+        data = vault.read()
+        entries = data[field]
+        if args.action == "add":
+            keys = parse_keys(args.key)
+            if args.name and len(keys) > 1:
+                die("--name only works with a single key; in a file, each key's comment is its name")
+            for key in keys:
+                parts = key.split()
+                name = args.name or (parts[2] if len(parts) > 2 else "")
+                if not name:
+                    die(f"key …{parts[1][-12:]} has no comment to use as its name; pass --name")
+                if not NAME_RE.match(name):
+                    die(f"name '{name}': use letters, digits and . _ @ - only (or pass --name)")
+                for e in entries:
+                    if key_body(e["key"]) == key_body(key):
+                        die(f"that key is already registered as '{e['name']}'; nothing was changed")
+                    if e["name"] == name:
+                        die(f"a {label} named '{name}' already exists; delete it first or pass --name")
+                entries.append({"name": name, "key": f"{key_body(key)} {name}"})
+                print(f"added {label} '{name}'")
+        else:  # delete (or its alias remove): by name, by key, or by a file of keys
+            words = args.key
+            if len(words) == 1 and words[0] != "-" and not Path(words[0]).expanduser().is_file():
+                targets = [e for e in entries if e["name"] == words[0]]
+                if not targets:
+                    die(f"no {label} named '{words[0]}' (see `gik-admin list`)")
+            else:
+                bodies = {key_body(k) for k in parse_keys(words)}
+                targets = [e for e in entries if key_body(e["key"]) in bodies]
+                if len(targets) < len(bodies):
+                    die(f"{len(bodies) - len(targets)} of those keys are not registered; nothing was changed")
+            kept = [e for e in entries if e not in targets]
+            if field == "access_deploy_keys" and not kept:
+                die("refusing to delete the last deploy key: nobody could log in to deploy")
+            data[field] = kept
+            for e in targets:
+                print(f"deleted {label} '{e['name']}'")
+        vault.write(data)
+        if args.no_apply:
+            print("saved; run `gik-admin apply` to push it to the server")
+        else:
+            run_ansible(vault, tags)
+
+
+# --------------------------------------------------------------------------
+def list_cmd(args) -> None:
+    with Vault() as vault:
+        data = vault.read()
+    for field, label in (("access_deploy_keys", "Deploy keys (SSH as deployer)"),
+                         ("access_backup_keys", "Backup keys (pull backups only)")):
+        print(f"{label}:")
+        for e in data[field] or []:
+            kind, body = e["key"].split()[:2]
+            print(f"  {e['name']:<24} {kind} …{body[-12:]}")
+        if not data[field]:
+            print("  (none)")
+
+
+def apply_cmd(args) -> None:
+    with Vault() as vault:
+        run_ansible(vault, "app,backup")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="gik-admin", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list", help="show everything currently allowed").set_defaults(func=list_cmd)
+
+    sub.add_parser("apply", help="push saved changes to the server").set_defaults(func=apply_cmd)
+
+    for name, field, label, tags in (("backup-key", "access_backup_keys", "backup key", "backup"),
+                                     ("deploy-key", "access_deploy_keys", "deploy key", "app")):
+        k = sub.add_parser(name, help=f"add or delete a {label}")
+        ks = k.add_subparsers(dest="action", required=True)
+        ka = ks.add_parser("add", help="the key itself, a .pub file, a file of keys, or - for stdin")
+        ka.add_argument("key", nargs="+", metavar="KEY_OR_FILE")
+        ka.add_argument("--name", help="name for a single key (default: the key's comment)")
+        ka.add_argument("--no-apply", action="store_true", help="save only; push later with `apply`")
+        kd = ks.add_parser("delete", aliases=["remove"], help="by name, by the key itself, or by a file of keys")
+        kd.add_argument("key", nargs="+", metavar="NAME_KEY_OR_FILE")
+        kd.add_argument("--no-apply", action="store_true", help="save only; push later with `apply`")
+        k.set_defaults(func=lambda a, f=field, l=label, t=tags: key_cmd(a, f, l, t))
+
+    args = p.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

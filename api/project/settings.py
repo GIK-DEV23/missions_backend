@@ -181,7 +181,7 @@ USE_X_FORWARDED_HOST = True
 # the client sent), so Django can trust it to know the request was HTTPS.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 # Send session/CSRF cookies over HTTPS only. Turned on by the server's .env
-# once the site has a certificate (infra/ansible sets it).
+# once the site has a certificate (infra/v2/ansible sets it).
 SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = config("HTTPS_ONLY_COOKIES", default=False, cast=bool)
 
 AUTH_USER_MODEL = "users.User"

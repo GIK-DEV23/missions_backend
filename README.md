@@ -133,7 +133,7 @@ The API is served with **Django Ninja**. Routers are registered in
 - **Ports**: 80 / 443
 - **Serves**: the Vite frontend build from `./frontend/dist` plus `/media` and
   `/static`. This directory is untracked by git; populate it per
-  `deploy/FRONTEND_DEPLOY_VITE.md`.
+  `infra/v1/FRONTEND_DEPLOY_VITE.md`.
 - **Note**: Not needed for local backend development. Start only
   `db redis backend` to skip it.
 
@@ -142,7 +142,7 @@ The API is served with **Django Ninja**. Routers are registered in
 - **Image**: `nickfedor/watchtower:latest` (maintained fork)
 - **Purpose**: Pull-based GitOps — polls GHCR and recreates the backend
   container when CI pushes a new image (`--label-enable` limits it to the
-  backend only). Not needed locally. See `deploy/GITOPS.md`.
+  backend only). Not needed locally. See `infra/v1/GITOPS.md`.
 
 ## Development Commands
 
@@ -297,15 +297,19 @@ Deployment uses a **pull-based GitOps** model rather than SSH-push:
 
 - **CI** (`.github/workflows/`):
   - `build-and-push.yaml` builds the backend image and pushes it to GHCR
-    (`ghcr.io/paulwritescode/missions_backend`).
+    (`ghcr.io/gik-dev23/missions_backend`).
   - `deploy.yaml` handles the deploy-side automation.
-- **Infrastructure** (`deploy/terraform/`): provisions the GCP VM that runs the
-  stack. See `deploy/terraform/README.md`.
+- **Infrastructure** lives in `infra/` (see `infra/README.md`):
+  - **v2 (current)**, `infra/v2/`: Terraform for Oracle Cloud and a temporary
+    AWS fallback, Ansible for server setup (HTTPS, hardening, daily backups),
+    and access/backup tooling. See `infra/v2/README.md`.
+  - **v1 (previous)**, `infra/v1/`: the original GCP VM Terraform and its
+    GitOps notes.
 - **Runtime updates**: `watchtower` on the VM polls GHCR and recreates the
   backend container when a new image is pushed — no manual deploy needed for
-  code changes. See `deploy/GITOPS.md`.
+  code changes. See `infra/v1/GITOPS.md`.
 - **Frontend**: the Vite build is served by `nginx` from `./frontend/dist`,
-  which is untracked by git. See `deploy/FRONTEND_DEPLOY_VITE.md`.
+  which is untracked by git. See `infra/v1/FRONTEND_DEPLOY_VITE.md`.
 
 Full API reference lives in `API_DOCUMENTATION.org`.
 

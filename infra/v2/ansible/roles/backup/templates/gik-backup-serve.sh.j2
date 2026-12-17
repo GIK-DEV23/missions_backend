@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Managed by Ansible (infra/v2/ansible/roles/backup).
+#
+# The ONLY thing a backup key can run (forced by `command=` in
+# /var/lib/{{ backup_user }}/.ssh/authorized_keys). sshd puts what the client
+# asked for in SSH_ORIGINAL_COMMAND; anything but these two requests is refused:
+#
+#   manifest                     print the current snapshot's manifest.json
+#   fetch SNAPSHOT FILE [FILE…]  stream those files of that snapshot as a tar
+set -euo pipefail
+
+ROOT="${GIK_BACKUP_ROOT:-{{ backup_root }}}/db"
+
+read -r -a args <<< "${SSH_ORIGINAL_COMMAND:-}"
+case "${args[0]:-}" in
+  manifest)
+    [ -e "$ROOT/current/manifest.json" ] || { echo "no snapshot on the server yet" >&2; exit 3; }
+    exec cat "$ROOT/current/manifest.json"
+    ;;
+  fetch)
+    snap="${args[1]:-}"
+    [[ $snap =~ ^[0-9]{8}T[0-9]{6}$ ]] || { echo "bad snapshot id" >&2; exit 2; }
+    dir="$ROOT/snapshots/$snap"
+    [ -d "$dir" ] || { echo "snapshot $snap is no longer on the server" >&2; exit 3; }
+    files=("${args[@]:2}")
+    [ -n "${args[2]:-}" ] || { echo "no files requested" >&2; exit 2; }
+    for f in "${files[@]}"; do
+      [[ $f =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "bad file name" >&2; exit 2; }
+      [ -f "$dir/$f" ] || { echo "no such file: $f" >&2; exit 3; }
+    done
+    exec tar -C "$dir" -cf - -- "${files[@]}"
+    ;;
+  *)
+    echo "this key can only fetch backups (manifest | fetch SNAPSHOT FILE...)" >&2
+    exit 64
+    ;;
+esac

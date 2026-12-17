@@ -184,7 +184,7 @@ with Kenya DPA "appropriate technical measures".
       written to plaintext logs.
 - [ ] **`manage.py check --deploy`** passes clean.
 - [ ] **Watchtower/GitOps:** confirm the prod image is the intended one and GHCR
-      package access is correct (see `deploy/GITOPS.md`).
+      package access is correct (see `infra/v1/GITOPS.md`).
 
 ---
 
