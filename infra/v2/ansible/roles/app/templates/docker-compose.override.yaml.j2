@@ -23,7 +23,7 @@ services:
 {% if app_web_image %}
 
   # Public website (gik-web, Next.js). Image built by that repo's CI; nginx
-  # proxies the bare domain and www. here. Watchtower keeps it current.
+  # proxies the bare domain and www. here. That repo's deploy job updates it.
   web:
     image: {{ app_web_image }}
     container_name: missions_web
@@ -44,10 +44,15 @@ services:
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
 {% endif %}
-{% if (vault_ghcr_token | default('')) | length > 0 %}
 
-  # Lets Watchtower pull the private image with the deploy user's GHCR login.
+  # Watchtower only reports new images; it does not restart anything. The
+  # "Deploy to Server" workflow is the one thing that updates the backend:
+  # when both did it at once, Compose left the backend created but stopped
+  # (API down with 502).
   watchtower:
+    command: --label-enable --monitor-only --interval ${WATCHTOWER_INTERVAL:-60}
+{% if (vault_ghcr_token | default('')) | length > 0 %}
+    # Pull checks use the deploy user's GHCR login (private image).
     volumes:
       - /home/{{ deploy_user }}/.docker/config.json:/config.json:ro
 {% endif %}
