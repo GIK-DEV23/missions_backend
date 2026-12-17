@@ -1,4 +1,4 @@
-# infra/v2 — current infrastructure (Oracle Cloud, AWS fallback)
+# infra/v2 — current infrastructure (Oracle Cloud)
 
 | Part | Folder | What it does |
 |------|--------|--------------|
@@ -8,15 +8,19 @@
 | **Backup client** | `backup-client/` | Optional: keeps a daily copy of the database on a team member's own machine. See its README. |
 
 Terraform writes `ansible/inventory/hosts.ini` (server IP, disk, bucket) so
-Ansible knows where to connect. The app itself still deploys as it does today:
-CI builds the image to GHCR, then the deploy workflow and Watchtower update the
-server (see `../v1/GITOPS.md`).
+Ansible knows where to connect. CI builds the image to GHCR, then the "Deploy
+to Server" workflow updates the server. Watchtower runs in monitor-only mode
+and restarts nothing.
 
 `../v1/` is the previous version (GCP VM). Nothing here depends on it.
 
-While Oracle has no free capacity, the app runs on a small AWS server from
-`terraform-aws/`, configured by the same Ansible
-(`ansible-playbook -i inventory/hosts-aws.ini site.yml`).
+**Production:** Oracle VM `84.8.143.157` (`VM.Standard.E2.1.Micro`, x86,
+1 GB RAM, Johannesburg), serving `api.godinkenyamissions.com`. It ran on a
+temporary AWS server until Oracle had capacity; the data moved to Oracle and
+the AWS server was deleted on 2026-12-17. `terraform-aws/` (only the AWS
+budget alert remains) can rebuild one with the same Ansible
+(`ansible-playbook -i inventory/hosts-aws.ini site.yml`) if Oracle is ever
+unavailable.
 
 ---
 
@@ -264,8 +268,7 @@ Access to Docker on the server is root-equivalent, so backup keys do not get it.
 ssh deployer@<server IP> true
 
 # 2. Create the context (name it after the server)
-docker context create gik-aws    --description "GIK on AWS (fallback)" --docker "host=ssh://deployer@<AWS IP>"
-docker context create gik-oracle --description "GIK on Oracle"         --docker "host=ssh://deployer@<Oracle IP>"
+docker context create gik-oracle --description "GIK on Oracle" --docker "host=ssh://deployer@84.8.143.157"
 
 docker context ls
 ```
@@ -275,19 +278,19 @@ move, and make sure the host is in `~/.ssh/known_hosts` first (step 1 does that)
 
 ### Using it: prefer `--context` per command
 
-`docker context use gik-aws` switches **every** later `docker` command in
+`docker context use gik-oracle` switches **every** later `docker` command in
 **every** terminal to production until you switch back. It is easy to forget
 and run something destructive on the server. Prefer one of these:
 
 ```bash
-docker --context gik-aws ps                                   # one command
-DOCKER_CONTEXT=gik-aws docker ps                              # same, via env var
+docker --context gik-oracle ps                                   # one command
+DOCKER_CONTEXT=gik-oracle docker ps                              # same, via env var
 
 # For a working session in one terminal only:
-export DOCKER_CONTEXT=gik-aws     # ...work...     unset DOCKER_CONTEXT
+export DOCKER_CONTEXT=gik-oracle     # ...work...     unset DOCKER_CONTEXT
 ```
 
-If you do use `docker context use gik-aws`, switch back with
+If you do use `docker context use gik-oracle`, switch back with
 `docker context use default` when done. `docker context show` prints the
 active one; add it to your shell prompt if you use contexts a lot.
 
@@ -295,16 +298,16 @@ active one; add it to your shell prompt if you use contexts a lot.
 
 | Task | Command |
 |---|---|
-| List containers | `docker --context gik-aws ps` |
-| Follow backend logs | `docker --context gik-aws logs -f --tail 200 missions_backend` |
-| nginx logs | `docker --context gik-aws logs --tail 200 missions_nginx` |
-| Django shell | `docker --context gik-aws exec -it missions_backend python manage.py shell` |
-| Run a management command | `docker --context gik-aws exec missions_backend python manage.py <command>` |
-| Create another admin | `docker --context gik-aws exec -it missions_backend python manage.py createsuperuser` |
-| psql into the database | `docker --context gik-aws exec -it missions_postgres psql -U postgres -d missions_db` |
-| Container CPU / memory | `docker --context gik-aws stats --no-stream` |
-| Restart the backend | `docker --context gik-aws restart missions_backend` |
-| Disk used by Docker | `docker --context gik-aws system df` |
+| List containers | `docker --context gik-oracle ps` |
+| Follow backend logs | `docker --context gik-oracle logs -f --tail 200 missions_backend` |
+| nginx logs | `docker --context gik-oracle logs --tail 200 missions_nginx` |
+| Django shell | `docker --context gik-oracle exec -it missions_backend python manage.py shell` |
+| Run a management command | `docker --context gik-oracle exec missions_backend python manage.py <command>` |
+| Create another admin | `docker --context gik-oracle exec -it missions_backend python manage.py createsuperuser` |
+| psql into the database | `docker --context gik-oracle exec -it missions_postgres psql -U postgres -d missions_db` |
+| Container CPU / memory | `docker --context gik-oracle stats --no-stream` |
+| Restart the backend | `docker --context gik-oracle restart missions_backend` |
+| Disk used by Docker | `docker --context gik-oracle system df` |
 
 Check the actual database user and name in the server's `.env`
 (`ssh deployer@<IP> cat /opt/missions/app/.env`) if `psql` refuses.
@@ -327,19 +330,19 @@ through the context. Changes to configuration go through Ansible, not by hand.
 
 ### Do not
 
-- `docker --context gik-aws compose down -v`, `volume rm`, `system prune --volumes`:
+- `docker --context gik-oracle compose down -v`, `volume rm`, `system prune --volumes`:
   these delete the database volume. Backups exist, but restoring loses the
   changes since the last snapshot.
-- Build images through the context (`docker --context gik-aws build`): it
+- Build images through the context (`docker --context gik-oracle build`): it
   builds on the 1 GB server. CI builds the image.
-- Leave `docker context use gik-aws` active and forget it: run
+- Leave `docker context use gik-oracle` active and forget it: run
   `docker context show` when unsure.
 
 ### Removing access
 
 Delete the person's deploy key (`gik-admin deploy-key delete <name>`). Their
 context stops working immediately; they can remove it locally with
-`docker context rm gik-aws`.
+`docker context rm gik-oracle`.
 
 ## 5. Point GitHub Actions at the new server
 

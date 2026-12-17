@@ -50,7 +50,7 @@ GIK missions related backend functionalities and apis.
 
    To run only the core services for backend development (skip `nginx`, which
    needs a `./frontend/dist` build and binds ports 80/443, and `watchtower`,
-   which is a production auto-updater):
+   which only matters in production):
    ```bash
    docker compose up --build db redis backend
    ```
@@ -137,12 +137,13 @@ The API is served with **Django Ninja**. Routers are registered in
 - **Note**: Not needed for local backend development. Start only
   `db redis backend` to skip it.
 
-### Watchtower (production auto-updater)
+### Watchtower (production, monitor-only)
 - **Container**: `missions_watchtower`
 - **Image**: `nickfedor/watchtower:latest` (maintained fork)
-- **Purpose**: Pull-based GitOps — polls GHCR and recreates the backend
-  container when CI pushes a new image (`--label-enable` limits it to the
-  backend only). Not needed locally. See `infra/v1/GITOPS.md`.
+- **Purpose**: In production it runs with `--monitor-only`: it notices new
+  images in GHCR but restarts nothing. The "Deploy to Server" workflow is the
+  one thing that updates the backend (when both did, they collided and left
+  the API down). Not needed locally.
 
 ## Development Commands
 
@@ -295,21 +296,33 @@ docker compose up --build
 
 Deployment uses a **pull-based GitOps** model rather than SSH-push:
 
-- **CI** (`.github/workflows/`):
-  - `build-and-push.yaml` builds the backend image and pushes it to GHCR
-    (`ghcr.io/gik-dev23/missions_backend`).
-  - `deploy.yaml` handles the deploy-side automation.
+- **Production** runs on one Oracle Cloud Always Free VM (free of charge):
+
+  | | |
+  |---|---|
+  | API | `https://api.godinkenyamissions.com` (the `/api` prefix is optional there) |
+  | Server | Oracle `VM.Standard.E2.1.Micro` (x86, 1 GB RAM), IP `84.8.143.157`, Johannesburg region; data on a separate 50 GB disk |
+  | Uploads (media) | Cloudflare R2 bucket `gik-media`, private; the API returns signed links that expire after an hour |
+  | Backups | nightly database snapshot on the server, copied to Oracle Object Storage (`gik-backups`); team members can pull copies with `infra/v2/backup-client` |
+  | Websites | the public site (bare domain and `www`) and the admin dashboard (`manage.`) are on Vercel for now |
+
+- **CI** (`.github/workflows/`), on every push to `main`:
+  1. `build-and-push.yaml` builds the image (amd64 and arm64), pushes it to
+     GHCR (`ghcr.io/gik-dev23/missions_backend`) tagged `latest`, `vX.Y.Z`,
+     `X.Y` and `sha-<short>`, then tags the commit and creates a GitHub
+     Release. The default is a patch bump; put `#minor` or `#major` in the PR
+     title for those.
+  2. `deploy.yaml` then SSHes to the server (secret `HOST`), pulls the image,
+     restarts with `docker compose up --wait`, and fails (red in Actions) if
+     the backend is not healthy. Deploys run one at a time.
 - **Infrastructure** lives in `infra/` (see `infra/README.md`):
-  - **v2 (current)**, `infra/v2/`: Terraform for Oracle Cloud and a temporary
-    AWS fallback, Ansible for server setup (HTTPS, hardening, daily backups),
-    and access/backup tooling. See `infra/v2/README.md`.
+  - **v2 (current)**, `infra/v2/`: Terraform for Oracle Cloud, Ansible for
+    server setup (HTTPS, hardening, daily backups), and access/backup tooling.
+    See `infra/v2/README.md`. `infra/v2/terraform-aws/` can rebuild an AWS
+    server if Oracle is ever unavailable; it is not running (removed
+    2026-12-17).
   - **v1 (previous)**, `infra/v1/`: the original GCP VM Terraform and its
     GitOps notes.
-- **Runtime updates**: `watchtower` on the VM polls GHCR and recreates the
-  backend container when a new image is pushed — no manual deploy needed for
-  code changes. See `infra/v1/GITOPS.md`.
-- **Frontend**: the Vite build is served by `nginx` from `./frontend/dist`,
-  which is untracked by git. See `infra/v1/FRONTEND_DEPLOY_VITE.md`.
 
 Full API reference lives in `API_DOCUMENTATION.org`.
 
