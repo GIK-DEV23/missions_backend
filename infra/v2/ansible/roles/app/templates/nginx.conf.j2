@@ -1,5 +1,10 @@
-# Managed by Ansible (infra/v2/ansible/roles/app). Production nginx config;
-# routes live in the repo's nginx-locations.conf, included below.
+# Managed by Ansible (infra/v2/ansible/roles/app). Production nginx config.
+# One server per role, by hostname:
+#   {{ app_api_domain }}  -> Django (API, Django admin, static, media)
+#   {{ app_web_domains | join(', ') }}  -> public website container (missions_web)
+#   {{ app_manage_domain }}  -> admin dashboard container (missions_admin)
+# The repo's nginx.conf / nginx-locations.conf are for local and single-host
+# setups; they are not used here.
 user  nginx;
 worker_processes  auto;
 
@@ -15,19 +20,52 @@ http {
     server_tokens off;
 
     gzip on;
-    gzip_types text/plain application/xml application/javascript application/json text/css;
+    gzip_types text/plain text/css application/javascript application/json application/xml image/svg+xml;
     gzip_min_length 256;
 
     client_max_body_size 25m;
+
+    # Docker's DNS. Frontend containers are looked up per request (proxy_pass
+    # with a variable), so nginx still starts, and the API keeps working, when
+    # a frontend container is missing or restarting: that domain gives 502.
+    resolver 127.0.0.11 valid=10s ipv6=off;
 
     upstream django_backend {
         server missions_backend:8000;
     }
 
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+{% macro listen() %}
+{% if app_tls_ready %}
+        listen 443 ssl;
+        http2 on;
+
+        ssl_certificate     /etc/letsencrypt/live/gik/fullchain.pem;
+        ssl_certificate_key /etc/letsencrypt/live/gik/privkey.pem;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_prefer_server_ciphers off;
+        ssl_session_cache shared:SSL:10m;
+        ssl_session_timeout 1d;
+        ssl_session_tickets off;
+
+        add_header Strict-Transport-Security "max-age={{ app_hsts_max_age }}" always;
+{% else %}
+        listen 80;
+
+        location /.well-known/acme-challenge/ {
+            root /var/www/certbot;
+        }
+{% endif %}
+{% endmacro %}
 {% if app_tls_ready %}
     # HTTP: only Let's Encrypt's checks; everything else goes to HTTPS.
     server {
-        listen 80;
+        listen 80 default_server;
         server_name _;
 
         location /.well-known/acme-challenge/ {
@@ -39,34 +77,97 @@ http {
         }
     }
 
+{% endif %}
+    # ---- API: Django -------------------------------------------------------
     server {
-        listen 443 ssl;
-        http2 on;
-        server_name {{ app_domains | join(' ') }};
+{{ listen() }}
+        server_name {{ app_api_domain }};
 
-        ssl_certificate     /etc/letsencrypt/live/gik/fullchain.pem;
-        ssl_certificate_key /etc/letsencrypt/live/gik/privkey.pem;
-        ssl_protocols TLSv1.2 TLSv1.3;
-        ssl_prefer_server_ciphers off;
-        ssl_session_cache shared:SSL:10m;
-        ssl_session_timeout 1d;
-        ssl_session_tickets off;
+        location /api/ {
+            proxy_pass http://django_backend;
+        }
 
-        add_header Strict-Transport-Security "max-age={{ app_hsts_max_age }}" always;
+        location /admin/ {
+            proxy_pass http://django_backend;
+        }
 
-        include /etc/nginx/gik-locations.conf;
+        # Django's collectstatic output and uploads.
+        location /static/ {
+            alias /app/static/;
+            expires 7d;
+        }
+
+        location /media/ {
+            alias /app/media/;
+        }
+
+        location = / {
+            return 302 {{ app_scheme }}://{{ app_web_domains[0] }}/;
+        }
+
+        location / {
+            return 404;
+        }
     }
-{% else %}
-    # No certificate yet: plain HTTP, plus Let's Encrypt's checks.
+
+    # ---- Public website ----------------------------------------------------
     server {
-        listen 80;
+{{ listen() }}
+        server_name {{ app_web_domains | join(' ') }};
+
+        # The backend moved to {{ app_api_domain }}. 308 keeps the method and
+        # body, so older clients still calling /api/ here keep working.
+        location /api/ {
+            return 308 {{ app_scheme }}://{{ app_api_domain }}$request_uri;
+        }
+
+        location /admin/ {
+            return 301 {{ app_scheme }}://{{ app_api_domain }}$request_uri;
+        }
+
+        location / {
+{% if app_web_image %}
+            set $web http://missions_web:3000;
+            proxy_pass $web;
+{% elif app_web_external_url %}
+            # Website hosted elsewhere for now (app_web_external_url).
+            return 302 {{ app_web_external_url }}$request_uri;
+{% else %}
+            default_type text/plain;
+            return 503 "Website not deployed yet.\n";
+{% endif %}
+        }
+    }
+
+    # ---- Admin dashboard ---------------------------------------------------
+    server {
+{{ listen() }}
+        server_name {{ app_manage_domain }};
+
+        location / {
+{% if app_admin_image %}
+            set $admin http://missions_admin:80;
+            proxy_pass $admin;
+{% else %}
+            default_type text/plain;
+            return 503 "Admin dashboard not deployed yet.\n";
+{% endif %}
+        }
+    }
+{% if not app_tls_ready %}
+
+    # Anything else (e.g. the bare IP): Let's Encrypt checks only.
+    server {
+        listen 80 default_server;
         server_name _;
 
         location /.well-known/acme-challenge/ {
             root /var/www/certbot;
         }
 
-        include /etc/nginx/gik-locations.conf;
+        location / {
+            return 404;
+        }
     }
 {% endif %}
 }

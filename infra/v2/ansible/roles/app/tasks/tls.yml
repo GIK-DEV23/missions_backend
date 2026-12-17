@@ -33,36 +33,47 @@
   changed_when: false
   failed_when: false
 
-- name: Work out which domains do not point here yet
+# Names pointing elsewhere (e.g. a frontend on Vercel, which issues its own
+# certificate) are left off this server's certificate: Let's Encrypt checks
+# every name at each renewal, so one pointing away would make renewal fail.
+- name: Work out which domains point here
   ansible.builtin.set_fact:
-    app_dns_pending: >-
+    app_dns_here: >-
       {{ app_dns.results
-         | rejectattr('stdout', 'search', '^' ~ (ansible_host | regex_escape) ~ '\s')
+         | selectattr('stdout', 'search', '^' ~ (ansible_host | regex_escape) ~ '\s')
          | map(attribute='item') | list }}
 
-- name: Explain the DNS records still needed
+- name: Note the domains left off the certificate
+  ansible.builtin.set_fact:
+    app_dns_pending: "{{ app_domains | difference(app_dns_here) }}"
+
+- name: Explain the names left off the certificate
   when: app_dns_pending | length > 0
   ansible.builtin.debug:
     msg:
-      - "HTTPS skipped for now: these names do not point at {{ ansible_host }} yet: {{ app_dns_pending | join(', ') }}"
-      - "At your DNS provider (Spaceship), add an A record for each, value {{ ansible_host }}:"
-      - "{{ app_dns_pending | map('regex_replace', '\\.?' ~ (app_domains[0] | regex_escape) ~ '$', '') | map('default', '@', true) | list }}"
-      - "The site works over http://{{ ansible_host }} meanwhile. Re-run the playbook once DNS has updated (minutes to an hour)."
+      - "Not on this server's certificate (DNS does not point at {{ ansible_host }}): {{ app_dns_pending | join(', ') }}"
+      - "Fine if they are hosted elsewhere (e.g. Vercel). To serve one from this server, point its A record at {{ ansible_host }} and re-run the playbook."
 
 - name: Get the certificate and switch to HTTPS
-  when: app_dns_pending | length == 0
+  when: app_dns_here | length > 0
   block:
     # --keep-until-expiring: does nothing if a valid certificate already covers
-    # these names; --expand: adds names when app_domains grows.
+    # exactly these names. With --cert-name, a changed list replaces the
+    # certificate's names (adds new ones, drops ones that moved away).
     - name: Request the certificate
       ansible.builtin.command: >-
         certbot certonly --webroot -w /var/www/certbot
-        --cert-name gik --expand --keep-until-expiring
+        --cert-name gik --keep-until-expiring
         --non-interactive --agree-tos
         {{ ('--email ' ~ letsencrypt_email) if letsencrypt_email else '--register-unsafely-without-email' }}
-        {{ app_domains | map('regex_replace', '^', '-d ') | join(' ') }}
+        {{ app_dns_here | map('regex_replace', '^', '-d ') | join(' ') }}
       register: app_certbot
       changed_when: "'Successfully received' in app_certbot.stdout"
+
+    - name: Reload nginx with the updated certificate
+      when: app_certbot is changed and app_tls_ready
+      ansible.builtin.command: docker exec missions_nginx nginx -s reload
+      changed_when: true
 
     # A block's `when` is re-checked for every task inside it, so decide
     # once: otherwise setting app_tls_ready below skips the re-render.
