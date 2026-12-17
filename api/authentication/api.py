@@ -96,7 +96,7 @@ def login(request, data: LoginRequest):
         user=user,
         action_type="login",
         action_category="authentication",
-        action_description="{} logged in via email/password at {} using IP: {}".format(user.email, formatted_time, ip_address),
+        action_description="User #{} logged in via email/password at {} using IP: {}".format(user.pk, formatted_time, ip_address),
         is_successful=True,
         ip_address=ip_address
     )

@@ -255,7 +255,7 @@ def update_soul(user, soul_id, data) -> Soul:
         changed_fields = {field: (original_fields[field], getattr(soul, field)) for field in data.keys() if original_fields[field] != getattr(soul, field)}
         soul.save()
         if changed_fields:
-            changed_fields_str = ", ".join(f"{field}: '{original}' -> '{new}'" for field, (original, new) in changed_fields.items())
+            changed_fields_str = ", ".join(changed_fields)  # field names only: soul rows are PII
             log_message = f"Soul ID {soul_id} updated. Changes: {changed_fields_str}"
             log_audit_event(
                 user=user,
