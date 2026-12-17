@@ -1,3 +1,4 @@
+import logging
 from typing import Optional, List
 
 from django.core.exceptions import ValidationError
@@ -8,6 +9,8 @@ from authentication import permissions_list
 from users.models import User, Role
 from users.schemas import UserType
 from users.selectors import role_details, user_details
+
+logger = logging.getLogger(__name__)
 
 
 def create_user(
@@ -194,15 +197,7 @@ def activate_user(user_id: int) -> User:
 
 
 def upload_own_profile_photo(user: User, profile_photo) -> User:
-    user.profile_photo = profile_photo
-    try:
-        user.full_clean()
-        user.save()
-    except ValidationError as e:
-        raise CustomValidationError(handle_cleaning_error(e))
-    except Exception as e:
-        raise CustomValidationError("Error updating profile photo: {}".format(e))
-    return user
+    return update_own_profile(user, {"profile_photo": profile_photo})
 
 
 def update_own_profile(user: User, data: dict) -> User:
@@ -213,6 +208,7 @@ def update_own_profile(user: User, data: dict) -> User:
     applied (no `is not None` guard; see personal_missions ticket for why
     that guard is wrong when the caller already filtered to explicit keys).
     """
+    old_photo = user.profile_photo.name if "profile_photo" in data and user.profile_photo else None
     try:
         for key, value in data.items():
             setattr(user, key, value)
@@ -222,6 +218,12 @@ def update_own_profile(user: User, data: dict) -> User:
         raise CustomValidationError(handle_cleaning_error(e))
     except Exception as e:
         raise CustomValidationError("Error updating profile: {}".format(e))
+    # The new photo is saved; remove the one it replaced from storage.
+    if old_photo and old_photo != user.profile_photo.name:
+        try:
+            user.profile_photo.storage.delete(old_photo)
+        except Exception:
+            logger.warning("Could not delete old profile photo %s", old_photo, exc_info=True)
     return user
 
 

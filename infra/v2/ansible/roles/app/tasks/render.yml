@@ -44,6 +44,13 @@
     chdir: "{{ app_dir }}"
   register: app_compose_up
   changed_when: app_compose_up.stderr is search('Creat|Recreat|Start|Pull complete')
+  # When .env changes every container is recreated, and Compose can then stop
+  # with "dependency failed to start: ... no healthcheck configured", leaving
+  # the backend created but not started (API down). Running it again starts
+  # what was left, so retry instead of leaving the site down.
+  until: app_compose_up.rc == 0
+  retries: 2
+  delay: 15
 
 # nginx's config is a mounted directory, so a changed file needs a reload,
 # not a new container.

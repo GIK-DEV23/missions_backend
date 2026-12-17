@@ -1,9 +1,14 @@
-from io import BytesIO
+import io
+import json
+import shutil
+import tempfile
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from PIL import Image
 
+from authentication.utils import get_auth_for_user
 from base.utils.exceptions import CustomValidationError
 from users import services
 from users.constants import GenderType
@@ -57,13 +62,119 @@ class SelfServeProfileTests(TestCase):
         with self.assertRaises(CustomValidationError):
             services.update_own_profile(self.user, {"phone_number": "not-a-phone-number"})
 
-    def test_upload_own_profile_photo_saves_image(self):
-        buffer = BytesIO()
-        Image.new("RGB", (8, 8), (255, 0, 0)).save(buffer, format="JPEG")
-        jpeg = SimpleUploadedFile(
-            "avatar.jpg",
-            buffer.getvalue(),
-            content_type="image/jpeg",
+
+def _png(name="photo.png", size=(64, 64)):
+    buf = io.BytesIO()
+    Image.new("RGB", size, (200, 30, 30)).save(buf, format="PNG")
+    return SimpleUploadedFile(name, buf.getvalue(), content_type="image/png")
+
+
+class SelfServeProfilePhotoApiTests(TestCase):
+    """PATCH /api/users/me/ accepts JSON (unchanged) and multipart with a photo."""
+
+    URL = "/api/users/me/"
+
+    def setUp(self):
+        self.media = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.media, ignore_errors=True)
+        override = override_settings(MEDIA_ROOT=self.media)
+        override.enable()
+        self.addCleanup(override.disable)
+        self.user = User.objects.create_user(
+            email="photo@example.com", password="pass1234", username="photouser",
+            first_name="Photo", last_name="User",
         )
-        updated = services.upload_own_profile_photo(self.user, jpeg)
-        self.assertTrue(updated.profile_photo)
+        token = get_auth_for_user(self.user)["access_token"]
+        self.auth = {"HTTP_AUTHORIZATION": "Bearer {}".format(token)}
+
+    def _patch_multipart(self, data):
+        return self.client.patch(
+            self.URL, data=encode_multipart(BOUNDARY, data),
+            content_type=MULTIPART_CONTENT, **self.auth,
+        )
+
+    def test_json_update_still_works(self):
+        res = self.client.patch(
+            self.URL, data=json.dumps({"church": "GIK Church"}),
+            content_type="application/json", **self.auth,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["church"], "GIK Church")
+
+    def test_multipart_uploads_photo_and_fields(self):
+        res = self._patch_multipart({
+            "profile_photo": _png(),
+            "bio": "Loves outreach.",
+            "saved_partner": json.dumps({
+                "name": "John Doe", "gender": GenderType.MALE,
+                "traveling_from": "Nairobi", "dietary": "None",
+            }),
+        })
+        self.assertEqual(res.status_code, 200, res.content)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.profile_photo.name.startswith("users/photos/"))
+        self.assertTrue(self.user.profile_photo.storage.exists(self.user.profile_photo.name))
+        self.assertEqual(self.user.bio, "Loves outreach.")
+        self.assertEqual(self.user.saved_partner["name"], "John Doe")
+        self.assertIn(self.user.profile_photo.url, res.json()["profile_photo"])
+
+    def test_new_photo_replaces_and_deletes_old_one(self):
+        self._patch_multipart({"profile_photo": _png("one.png")})
+        self.user.refresh_from_db()
+        old = self.user.profile_photo.name
+        res = self._patch_multipart({"profile_photo": _png("two.png")})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.user.refresh_from_db()
+        self.assertNotEqual(self.user.profile_photo.name, old)
+        self.assertFalse(self.user.profile_photo.storage.exists(old))
+
+    def test_text_only_multipart_keeps_photo(self):
+        self._patch_multipart({"profile_photo": _png()})
+        self.user.refresh_from_db()
+        photo = self.user.profile_photo.name
+        res = self._patch_multipart({"church": "New Church"})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.profile_photo.name, photo)
+        self.assertEqual(self.user.church, "New Church")
+
+    def test_rejects_non_image_file(self):
+        bad = SimpleUploadedFile("notes.txt", b"hello", content_type="text/plain")
+        res = self._patch_multipart({"profile_photo": bad})
+        self.assertEqual(res.status_code, 422, res.content)
+        self.assertIn("not allowed", res.json()["detail"])
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.profile_photo)
+
+    def test_invalid_field_value_is_422(self):
+        res = self.client.patch(
+            self.URL, data=json.dumps({"saved_partner": {"name": "x"}}),
+            content_type="application/json", **self.auth,
+        )
+        self.assertEqual(res.status_code, 422, res.content)
+
+    def test_requires_login(self):
+        res = self.client.patch(self.URL, data="{}", content_type="application/json")
+        self.assertEqual(res.status_code, 401)
+    def test_photo_post_replaces_photo_uploaded_by_patch(self):
+        res = self._patch_multipart({"profile_photo": _png("original.png")})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.user.refresh_from_db()
+        old_photo = self.user.profile_photo.name
+
+        res = self.client.post(
+            "/api/users/me/photo/",
+            {"profile_photo": _png("replacement.png")},
+            **self.auth,
+        )
+
+        self.assertEqual(res.status_code, 200, res.content)
+        self.user.refresh_from_db()
+        self.assertNotEqual(self.user.profile_photo.name, old_photo)
+        self.assertFalse(self.user.profile_photo.storage.exists(old_photo))
+        self.assertTrue(self.user.profile_photo.storage.exists(self.user.profile_photo.name))
+        self.assertIn(self.user.profile_photo.url, res.json()["profile_photo"])
+
+    def test_photo_post_requires_login(self):
+        res = self.client.post("/api/users/me/photo/", {"profile_photo": _png()})
+        self.assertEqual(res.status_code, 401)

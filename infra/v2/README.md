@@ -226,6 +226,27 @@ script refuses private keys.
 
 ---
 
+## Domains: who serves what
+
+| Name | Served by | Notes |
+|---|---|---|
+| `api.godinkenyamissions.com` | this server: Django (API, `/admin/`, static, media) | |
+| `godinkenyamissions.com`, `www.` | **gik-web**: Vercel for now; the server can run it as a container | the bare domain redirects to `www.` while the site is on Vercel (`app_web_external_url`) |
+| `manage.godinkenyamissions.com` | **missions-web-admin**: Vercel for now; the server can run it as a container | |
+
+`/admin/` and `/api/` on the main domain redirect to `api.` for old links and clients.
+
+**The HTTPS certificate follows DNS.** Each run, Ansible checks which names
+point at the server and requests the certificate for exactly those. A name
+hosted elsewhere (Vercel issues its own) is left off, so renewals never fail
+on it. After changing an A record or CNAME, re-run the playbook.
+
+**Moving a frontend from Vercel to this server:** its repo has a
+`feat/docker-deploy` branch with a Dockerfile and CI that builds and tags the
+image and pushes it to GHCR. Merge that branch, set `app_web_image` /
+`app_admin_image` in `group_vars/all/main.yml`, re-run the playbook, then
+point the DNS record at the server and re-run once more for the certificate.
+
 ## Docker context: run `docker` commands against the server from your laptop
 
 A Docker context makes your local `docker` CLI talk to the server's Docker
@@ -401,13 +422,14 @@ someone else needs to run Terraform, move it to an Object Storage bucket
 
 ## Still to do (not handled here)
 
-- **TODO: move the GHCR pull token to the GIK account.** The server currently
-  pulls the private image with a classic token from a personal account
-  (`DelivceNdegwa`, `read:packages` only, expires **2027-12-16**). Create the
-  same token on the shared GIK account (`godinkenyadev-ops`), then
-  `ansible-vault edit ansible/group_vars/all/vault.yml`, set `ghcr_user` and
-  `vault_ghcr_token`, re-run the playbook, and revoke the personal token.
-  If it expires first, image pulls, Watchtower updates and CI deploys stop.
+- **Renew the GHCR pull token before 2027-12-16.** The server pulls the
+  private image with a classic token on the shared GIK account
+  (`godinkenyadev-ops`, `read:packages` only). If it expires, image pulls,
+  Watchtower updates and CI deploys stop. To replace it: create a new token
+  the same way, `ansible-vault edit ansible/group_vars/all/vault.yml`, set
+  `vault_ghcr_token`, re-run the playbook, then `docker restart
+  missions_watchtower` on the server (Watchtower keeps reading the old login
+  file until it restarts).
 - **Raise HSTS** (`app_hsts_max_age`) from 1 day to 1 year once HTTPS has run
   smoothly for a while.
 - **Restore drill:** restore one offsite dump into a scratch database once, so
