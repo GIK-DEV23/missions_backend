@@ -98,7 +98,13 @@ class Soul(BaseModel):
         
         data = super().to_dict()
         
-        # Apply phone masking if requested
+        viewer = getattr(request, "user", None)
+        is_owner = (
+            self.user_id is not None
+            and getattr(viewer, "is_authenticated", False)
+            and self.user_id == viewer.pk
+        )
+        mask_phone = mask_phone and not is_owner
         if mask_phone:
             data['phone_number'] = mask_phone_number(data.get('phone_number'))
             data['phone_number_masked'] = True

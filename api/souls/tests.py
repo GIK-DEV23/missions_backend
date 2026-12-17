@@ -1,11 +1,12 @@
 import datetime as dt
 import importlib
+import json
 import uuid
 from types import SimpleNamespace
 
 from django.apps import apps
 from django.db import connection
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 
 from base.utils.exceptions import CustomValidationError, NotFoundError
 from souls import services
@@ -557,6 +558,51 @@ class PersonalSoulListAndMissionLinkTests(TestCase):
         ids = set(selectors.list_souls(self.staff_user).values_list("id", flat=True))
         self.assertIn(official.id, ids)
         self.assertNotIn(personal.id, ids)
+
+    def test_list_shows_full_phone_only_to_its_owner(self):
+        from souls.api import souls_list_api
+
+        missioner_role, _ = Role.objects.get_or_create(name="missioner_template")
+        missioner_role.permissions = ["list_souls"]
+        missioner_role.save(update_fields=["permissions"])
+        self.owner.roles.add(missioner_role)
+        staff_role = self.staff_user.roles.get(name="staff")
+        staff_role.permissions = ["list_souls"]
+        staff_role.save(update_fields=["permissions"])
+
+        phone = "+254700000081"
+        official = services.create_soul(self.owner, self._soul_data(phone_number=phone))
+        personal = services.create_soul(
+            self.owner, self._soul_data(is_personal=True, phone_number="+254700000082")
+        )
+        staff_soul = services.create_soul(
+            self.staff_user, self._soul_data(user=self.staff_user.id, phone_number="+254700000083")
+        )
+        unassigned = services.create_soul(
+            self.owner, self._soul_data(user=None, phone_number="+254700000084")
+        )
+
+        def list_records(viewer):
+            request = RequestFactory().get("/api/souls/")
+            request.user = viewer
+            response = souls_list_api(request, SoulsQuery())
+            self.assertEqual(response.status_code, 200)
+            return {item["id"]: item for item in json.loads(response.content)["data"]}
+
+        own_records = list_records(self.owner)
+        self.assertEqual(set(own_records), {official.id, personal.id})
+        self.assertEqual(own_records[official.id]["phone_number"], phone)
+        self.assertFalse(own_records[official.id]["phone_number_masked"])
+        self.assertEqual(own_records[personal.id]["phone_number"], "+254700000082")
+        self.assertFalse(own_records[personal.id]["phone_number_masked"])
+
+        staff_records = list_records(self.staff_user)
+        self.assertNotIn(personal.id, staff_records)
+        self.assertEqual(staff_records[staff_soul.id]["phone_number"], "+254700000083")
+        self.assertFalse(staff_records[staff_soul.id]["phone_number_masked"])
+        self.assertEqual(staff_records[official.id]["phone_number"], "+254*****0081")
+        self.assertTrue(staff_records[official.id]["phone_number_masked"])
+        self.assertTrue(staff_records[unassigned.id]["phone_number_masked"])
 
     def test_staff_cannot_filter_back_to_others_personal_souls(self):
         from souls import selectors

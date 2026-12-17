@@ -25,8 +25,8 @@ router = Router(
 def souls_list_api(request, params: schemas.SoulsQuery = Query(...)):
     """API endpoint to list souls with optional filters and pagination.
     
-    Phone numbers are masked by default for privacy. Use the /reveal_phone/{soul_id}
-    endpoint to get the unmasked phone number for a specific soul.
+    Owners can see their souls' phone numbers. Other visible records have
+    masked phone numbers and use the existing reveal endpoint.
     """
     filters = params.dict(exclude={'follow_up_health', 'sort_by', 'is_desc', 'page', 'page_size', 'minors_without_consent'})
     souls = selectors.list_souls(
@@ -43,7 +43,7 @@ def souls_list_api(request, params: schemas.SoulsQuery = Query(...)):
         schema=schemas.SoulOut,
         page=params.page,
         page_size=params.page_size,
-        to_dict_kwargs={'mask_phone': True}  # Always mask phones in list view
+        to_dict_kwargs={'mask_phone': True}
     )
     return JsonResponse(response, safe=False)
 
