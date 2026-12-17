@@ -1,0 +1,11 @@
+# Managed by Ansible (infra/v2/ansible/roles/backup)
+[Unit]
+Description=GIK database snapshot (and offsite copy)
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/gik-db-backup
+Nice=10
+IOSchedulingClass=idle

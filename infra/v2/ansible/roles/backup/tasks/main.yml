@@ -1,0 +1,83 @@
+# Daily database snapshot on the server, optional offsite copy to Object
+# Storage, and a restricted account that laptops pull snapshots through.
+
+- name: Install backup tooling
+  ansible.builtin.apt:
+    name: [python3-venv]
+    state: present
+
+- name: Install the OCI CLI (offsite copies, authenticates as the VM itself)
+  when: backup_bucket | default('') | length > 0
+  ansible.builtin.pip:
+    name: oci-cli
+    virtualenv: /opt/oci-cli
+    virtualenv_command: python3 -m venv
+
+# --- restricted pull account -------------------------------------------------
+- name: Create the backup pull account
+  ansible.builtin.user:
+    name: "{{ backup_user }}"
+    system: true
+    home: "/var/lib/{{ backup_user }}"
+    shell: /bin/bash # sshd needs a shell to run the forced command
+    password: "!"
+
+- name: Create the backup account's .ssh directory (root-owned, not editable by it)
+  ansible.builtin.file:
+    path: "/var/lib/{{ backup_user }}/.ssh"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# `restrict` turns off shells, port/agent/X11 forwarding and PTYs; `command=`
+# means the key can only ever run gik-backup-serve, whatever the client asks.
+- name: Install the keys allowed to pull backups
+  ansible.builtin.copy:
+    dest: "/var/lib/{{ backup_user }}/.ssh/authorized_keys"
+    content: |
+      # Managed by Ansible from access.yml (infra/v2/scripts/gik-admin backup-key). Do not edit here.
+      {% for key in backup_pull_keys %}
+      restrict,command="/usr/local/bin/gik-backup-serve" {{ key | trim }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create the backup directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "{{ backup_user }}"
+    mode: "0750"
+  loop:
+    - "{{ backup_root }}"
+    - "{{ backup_root }}/db"
+    - "{{ backup_root }}/db/snapshots"
+
+# --- scripts -----------------------------------------------------------------
+- name: Install the backup scripts
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/usr/local/bin/{{ item.dest }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: gik-db-backup.sh.j2, dest: gik-db-backup, mode: "0750" }
+    - { src: gik-backup-serve.sh.j2, dest: gik-backup-serve, mode: "0755" }
+
+# --- daily timer -------------------------------------------------------------
+- name: Install the backup service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [gik-db-backup.service, gik-db-backup.timer]
+  register: backup_units
+
+- name: Enable the daily backup timer
+  ansible.builtin.systemd_service:
+    name: gik-db-backup.timer
+    state: started
+    enabled: true
+    daemon_reload: "{{ backup_units is changed }}"

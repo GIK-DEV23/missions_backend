@@ -1,0 +1,38 @@
+# Secrets. Copy to vault.yml (gitignored), fill in, then encrypt it:
+#   ansible-vault encrypt group_vars/all/vault.yml
+# Edit later with: ansible-vault edit group_vars/all/vault.yml
+#
+# Generate random values with: openssl rand -base64 48
+
+# Who has access (deploy keys, backup keys, domains) is NOT here: it lives in
+# access.yml, managed with infra/v2/scripts/gik-admin.
+
+# Optional: email Let's Encrypt may contact about the certificate.
+vault_letsencrypt_email: ""
+
+# Personal access token (classic) with read:packages, only if the GHCR
+# image is private.
+vault_ghcr_token: ""
+
+vault_app_env:
+  DJANGO_SECRET_KEY: "change-me"
+  DATABASE_PASSWORD: "change-me"
+  DJANGO_SUPERUSER_EMAIL: "admin@example.com"
+  DJANGO_SUPERUSER_PASSWORD: "change-me"
+
+  GOOGLE_CLIENT_ID: ""
+  GOOGLE_CLIENT_SECRET: ""
+  GOOGLE_REDIRECT_URI: ""
+  APPLE_CLIENT_ID: ""
+  APPLE_TEAM_ID: ""
+  APPLE_KEY_ID: ""
+  APPLE_PRIVATE_KEY: ""
+  APPLE_REDIRECT_URI: ""
+
+  EMAIL_HOST: ""
+  EMAIL_PORT: "587"
+  EMAIL_HOST_USER: ""
+  EMAIL_HOST_PASSWORD: ""
+  EMAIL_USE_TLS: "True"
+  DEFAULT_FROM_EMAIL: ""
+  PASSWORD_RESET_DEEP_LINK_BASE: ""

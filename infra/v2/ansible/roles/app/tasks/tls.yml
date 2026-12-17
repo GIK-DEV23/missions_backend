@@ -1,0 +1,67 @@
+# Let's Encrypt certificate for app_domains, via the webroot method: certbot
+# drops a file in /var/www/certbot, nginx serves it on port 80, Let's Encrypt
+# fetches it to prove we control the domain. Renewals then run on their own
+# (certbot's systemd timer) and reload nginx via the deploy hook.
+
+- name: Install certbot
+  ansible.builtin.apt:
+    name: certbot
+    state: present
+
+- name: Reload nginx whenever a certificate renews
+  ansible.builtin.copy:
+    dest: /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
+    content: |
+      #!/bin/sh
+      # Managed by Ansible (infra/v2/ansible/roles/app)
+      docker exec missions_nginx nginx -s reload
+    mode: "0755"
+
+# Let's Encrypt can only verify names that already point at this server.
+- name: Look up each domain's IP
+  ansible.builtin.command: getent ahostsv4 {{ item }}
+  loop: "{{ app_domains }}"
+  register: app_dns
+  changed_when: false
+  failed_when: false
+
+- name: Work out which domains do not point here yet
+  ansible.builtin.set_fact:
+    app_dns_pending: >-
+      {{ app_dns.results
+         | rejectattr('stdout', 'search', '^' ~ (ansible_host | regex_escape) ~ '\\s')
+         | map(attribute='item') | list }}
+
+- name: Explain the DNS records still needed
+  when: app_dns_pending | length > 0
+  ansible.builtin.debug:
+    msg:
+      - "HTTPS skipped for now: these names do not point at {{ ansible_host }} yet: {{ app_dns_pending | join(', ') }}"
+      - "At your DNS provider (Spaceship), add an A record for each, value {{ ansible_host }}:"
+      - "{{ app_dns_pending | map('regex_replace', '\\.?' ~ (app_domains[0] | regex_escape) ~ '$', '') | map('default', '@', true) | list }}"
+      - "The site works over http://{{ ansible_host }} meanwhile. Re-run the playbook once DNS has updated (minutes to an hour)."
+
+- name: Get the certificate and switch to HTTPS
+  when: app_dns_pending | length == 0
+  block:
+    # --keep-until-expiring: does nothing if a valid certificate already covers
+    # these names; --expand: adds names when app_domains grows.
+    - name: Request the certificate
+      ansible.builtin.command: >-
+        certbot certonly --webroot -w /var/www/certbot
+        --cert-name gik --expand --keep-until-expiring
+        --non-interactive --agree-tos
+        {{ ('--email ' ~ letsencrypt_email) if letsencrypt_email else '--register-unsafely-without-email' }}
+        {{ app_domains | map('regex_replace', '^', '-d ') | join(' ') }}
+      register: app_certbot
+      changed_when: "'Successfully received' in app_certbot.stdout"
+
+    - name: Switch to HTTPS
+      when: not app_tls_ready
+      block:
+        - name: Note that HTTPS is ready
+          ansible.builtin.set_fact:
+            app_tls_ready: true
+
+        - name: Rewrite config for HTTPS and reconcile the stack
+          ansible.builtin.include_tasks: render.yml

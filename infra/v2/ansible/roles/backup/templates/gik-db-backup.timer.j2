@@ -1,0 +1,12 @@
+# Managed by Ansible (infra/v2/ansible/roles/backup)
+[Unit]
+Description=Daily GIK database snapshot
+
+[Timer]
+OnCalendar=*-*-* {{ backup_time }}:00
+# Run at next boot if the server was off at backup time.
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
