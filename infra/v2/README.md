@@ -401,13 +401,14 @@ someone else needs to run Terraform, move it to an Object Storage bucket
 
 ## Still to do (not handled here)
 
-- **TODO: move the GHCR pull token to the GIK account.** The server currently
-  pulls the private image with a classic token from a personal account
-  (`DelivceNdegwa`, `read:packages` only, expires **2027-12-16**). Create the
-  same token on the shared GIK account (`godinkenyadev-ops`), then
-  `ansible-vault edit ansible/group_vars/all/vault.yml`, set `ghcr_user` and
-  `vault_ghcr_token`, re-run the playbook, and revoke the personal token.
-  If it expires first, image pulls, Watchtower updates and CI deploys stop.
+- **Renew the GHCR pull token before 2027-12-16.** The server pulls the
+  private image with a classic token on the shared GIK account
+  (`godinkenyadev-ops`, `read:packages` only). If it expires, image pulls,
+  Watchtower updates and CI deploys stop. To replace it: create a new token
+  the same way, `ansible-vault edit ansible/group_vars/all/vault.yml`, set
+  `vault_ghcr_token`, re-run the playbook, then `docker restart
+  missions_watchtower` on the server (Watchtower keeps reading the old login
+  file until it restarts).
 - **Raise HSTS** (`app_hsts_max_age`) from 1 day to 1 year once HTTPS has run
   smoothly for a while.
 - **Restore drill:** restore one offsite dump into a scratch database once, so
