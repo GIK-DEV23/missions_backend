@@ -635,3 +635,74 @@ class PersonalSoulListAndMissionLinkTests(TestCase):
             services.create_soul(
                 self.owner, self._soul_data(personal_mission=other_pm.id)
             )
+
+
+class SoulListMissionAndFollowUpFilterTests(TestCase):
+    """`?mission=<id>` and `?follow_up_health=<bucket>` narrow the list and compose."""
+
+    def setUp(self):
+        from django.utils import timezone
+        from missions.models import Mission, MissionCategory
+
+        self.admin = User.objects.create_superuser(
+            email="filter_admin@example.com", password="pass1234", username="filter_admin"
+        )
+        category = MissionCategory.objects.create(name="Outreach")
+        today = timezone.now().date()
+        self.mission_a, self.mission_b = [
+            Mission.objects.create(
+                title=title, description="d", category=category,
+                start_date=today, end_date=today,
+            )
+            for title in ("A", "B")
+        ]
+        # (mission, days since last contact) -> expected health with default 7/14/60 thresholds
+        spec = {
+            "healthy_a": (self.mission_a, 1),
+            "due_a": (self.mission_a, 8),
+            "overdue_b": (self.mission_b, 20),
+            "dormant_b": (self.mission_b, 90),
+        }
+        self.souls = {}
+        for i, (name, (mission, days)) in enumerate(spec.items()):
+            soul = services.create_soul(self.admin, {
+                "first_name": name, "last_name": "Test",
+                "phone_number": "+25470000{:04d}".format(100 + i),
+                "gender": GenderType.FEMALE, "age_group": AgeGroupCategory.ADULT,
+                "status": JourneyStage.NEW_BELIEVER, "date_added": "2026-01-01",
+                "mission": mission.id, "user": self.admin.id,
+            })
+            Soul.objects.filter(id=soul.id).update(
+                last_contacted_at=timezone.now() - dt.timedelta(days=days)
+            )
+            self.souls[name] = soul.id
+
+    def _list_ids(self, **query):
+        from souls.api import souls_list_api
+
+        request = RequestFactory().get("/api/souls/")
+        request.user = self.admin
+        response = souls_list_api(request, SoulsQuery(**query))
+        self.assertEqual(response.status_code, 200)
+        return {item["id"] for item in json.loads(response.content)["data"]}
+
+    def test_no_filter_returns_all(self):
+        self.assertEqual(self._list_ids(), set(self.souls.values()))
+
+    def test_mission_filter_narrows(self):
+        self.assertEqual(
+            self._list_ids(mission=self.mission_a.id),
+            {self.souls["healthy_a"], self.souls["due_a"]},
+        )
+
+    def test_follow_up_health_filter_narrows_each_bucket(self):
+        for bucket, name in [("healthy", "healthy_a"), ("due", "due_a"),
+                             ("overdue", "overdue_b"), ("dormant", "dormant_b")]:
+            self.assertEqual(self._list_ids(follow_up_health=bucket), {self.souls[name]}, bucket)
+
+    def test_filters_compose(self):
+        self.assertEqual(
+            self._list_ids(mission=self.mission_b.id, follow_up_health="dormant"),
+            {self.souls["dormant_b"]},
+        )
+        self.assertEqual(self._list_ids(mission=self.mission_a.id, follow_up_health="dormant"), set())
