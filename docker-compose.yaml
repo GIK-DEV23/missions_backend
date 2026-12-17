@@ -75,6 +75,7 @@ services:
       - "443:443"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx-locations.conf:/etc/nginx/gik-locations.conf:ro
       # React (Vite) build. Populate via deploy/FRONTEND_DEPLOY_VITE.md — this
       # dir is untracked by git so `git reset --hard` in the deploy workflow
       # never touches it.

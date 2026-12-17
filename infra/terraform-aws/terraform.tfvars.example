@@ -1,0 +1,7 @@
+# Optional overrides; the defaults suit the GIK fallback server.
+# aws_profile    = "syltech"
+# region         = "eu-central-1"
+# instance_type  = "t4g.small"   # 2 GB RAM, ~$12/month instead of ~$6
+# root_volume_gb = 15
+# budget_monthly_usd = 20
+# budget_alert_email = "you@example.com"

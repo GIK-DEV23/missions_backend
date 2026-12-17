@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Managed by Ansible (infra/ansible/roles/backup). Runs daily from
+# gik-db-backup.timer; safe to run by hand: sudo gik-db-backup
+#
+# 1. pg_dump in "directory" format: one compressed file per table, so a
+#    table that did not change produces a byte-identical file and laptops
+#    (infra/backup-client) skip downloading it.
+# 2. If no table changed since the last snapshot, the new dump is discarded.
+# 3. Otherwise it becomes the new snapshot, the oldest are pruned, and a copy
+#    goes to Object Storage together with any new uploads.
+set -euo pipefail
+
+ROOT="${GIK_BACKUP_ROOT:-{{ backup_root }}}/db"
+SNAPS="$ROOT/snapshots"
+KEEP="${GIK_BACKUP_KEEP:-{{ backup_keep_local }}}"
+GROUP="${GIK_BACKUP_GROUP:-{{ backup_user }}}"
+CONTAINER="${GIK_DB_CONTAINER:-missions_postgres}"
+BACKEND_CONTAINER="${GIK_BACKEND_CONTAINER:-missions_backend}"
+BUCKET="${GIK_BACKUP_BUCKET-{{ backup_bucket | default('') }}}"
+NAMESPACE="{{ os_namespace | default('') }}"
+OFFSITE_MEDIA="{{ backup_offsite_media | bool | lower }}"
+OCI=/opt/oci-cli/bin/oci
+
+log() { echo "[gik-db-backup] $*"; }
+
+id="$(date +%Y%m%dT%H%M%S)"
+new="$SNAPS/.$id.partial"
+mkdir -p "$SNAPS"
+cleanup() {
+  rm -rf "$new"
+  docker exec "$CONTAINER" rm -rf /tmp/gik-dump >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+log "dumping database from $CONTAINER"
+docker exec "$CONTAINER" rm -rf /tmp/gik-dump
+docker exec "$CONTAINER" sh -c \
+  'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=directory --jobs=2 --file=/tmp/gik-dump'
+docker cp -q "$CONTAINER:/tmp/gik-dump" "$new"
+
+# Manifest: sha256 + size of every file. data_hash covers the table data only
+# (toc.dat embeds the dump time, so it differs every run).
+python3 - "$new" "$id" <<'PY'
+import hashlib, json, os, sys
+d, snap = sys.argv[1], sys.argv[2]
+files = {}
+for name in sorted(os.listdir(d)):
+    h = hashlib.sha256()
+    with open(os.path.join(d, name), "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    files[name] = {"sha256": h.hexdigest(), "size": os.path.getsize(os.path.join(d, name))}
+data = hashlib.sha256("".join(f"{n}:{v['sha256']}\n" for n, v in files.items() if n != "toc.dat").encode()).hexdigest()
+with open(os.path.join(d, "manifest.json"), "w") as f:
+    json.dump({"format": 1, "snapshot": snap, "data_hash": data, "files": files}, f, indent=1)
+PY
+
+data_hash() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data_hash"])' "$1"; }
+if [ -e "$ROOT/current/manifest.json" ] && [ "$(data_hash "$new/manifest.json")" = "$(data_hash "$ROOT/current/manifest.json")" ]; then
+  log "no database changes since $(basename "$(readlink -f "$ROOT/current")"); keeping it"
+  db_changed=false
+else
+  mv "$new" "$SNAPS/$id"
+  chgrp -R "$GROUP" "$SNAPS/$id"
+  chmod -R u=rwX,g=rX,o= "$SNAPS/$id"
+  # Atomic switch: readers see either the old or the new snapshot, never half.
+  ln -sfn "snapshots/$id" "$ROOT/current.tmp"
+  mv -Tf "$ROOT/current.tmp" "$ROOT/current"
+  log "new snapshot $id ($(du -sh "$SNAPS/$id" | cut -f1))"
+  db_changed=true
+
+  # Keep the newest $KEEP snapshots.
+  find "$SNAPS" -mindepth 1 -maxdepth 1 -type d -name '2*' | sort | head -n -"$KEEP" | while read -r old; do
+    log "pruning $(basename "$old")"
+    rm -rf "$old"
+  done
+fi
+
+# --- offsite copy ------------------------------------------------------------
+if [ -n "$BUCKET" ]; then
+  export OCI_CLI_AUTH=instance_principal
+  if [ "$db_changed" = true ]; then
+    tarball="$(mktemp -p "$ROOT" .upload.XXXXXX.tar)"
+    tar -C "$SNAPS" -cf "$tarball" "$id"
+    "$OCI" os object put --namespace-name "$NAMESPACE" --bucket-name "$BUCKET" \
+      --name "db/$id.tar" --file "$tarball" --force >/dev/null
+    rm -f "$tarball"
+    log "uploaded db/$id.tar to $BUCKET"
+  fi
+  if [ "$OFFSITE_MEDIA" = true ]; then
+{% raw %}
+    media="$(docker inspect "$BACKEND_CONTAINER" \
+      --format '{{range .Mounts}}{{if eq .Destination "/app/media"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || true)"
+{% endraw %}
+    if [ -n "$media" ] && [ -d "$media" ]; then
+      # sync uploads only new or changed files; nothing is deleted remotely.
+      "$OCI" os object sync --namespace-name "$NAMESPACE" --bucket-name "$BUCKET" \
+        --src-dir "$media" --prefix media/ >/dev/null
+      log "synced uploads to $BUCKET/media/"
+    fi
+  fi
+fi

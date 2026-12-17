@@ -1,0 +1,17 @@
+# Configures the app server end to end. Safe to re-run: every task is
+# idempotent, so a second run changes nothing unless something drifted.
+#
+#   ansible-playbook site.yml                 # everything
+#   ansible-playbook site.yml --tags app      # only the app role
+- name: Configure the GIK app server
+  hosts: app
+  become: true
+  roles:
+    - { role: common, tags: [common] }
+    - { role: firewall, tags: [firewall] }
+    - role: storage
+      tags: [storage]
+      when: data_volume_device | default('') | length > 0
+    - { role: docker, tags: [docker] }
+    - { role: app, tags: [app] }
+    - { role: backup, tags: [backup] }

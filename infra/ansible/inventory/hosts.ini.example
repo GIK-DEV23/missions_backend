@@ -1,0 +1,8 @@
+# Normally written by `terraform apply` (as inventory/hosts.ini).
+# Copy this only if you are pointing Ansible at a server Terraform did not make.
+[app]
+gik-app ansible_host=203.0.113.10
+
+[app:vars]
+ansible_user=ubuntu
+ansible_ssh_private_key_file=~/.ssh/id_ed25519
