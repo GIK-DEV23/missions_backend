@@ -245,6 +245,9 @@ def create_mission_api(request, mission_in: schemas.MissionCreateSchema = Form(.
 def update_mission_api(request, mission_id: int, mission_in: schemas.MissionUpdateSchema = Form(...)):
     banner_file = request.FILES.get("banner_image")
     mission_in_dict = mission_in.dict(exclude_unset=True)
+    partners = mission_in_dict.get("partnering_organization")
+    if partners is not None:
+        mission_in_dict["partnering_organization"] = [name.strip() for name in partners if name.strip()]
     if banner_file:
         mission_in_dict["banner_image"] = banner_file
     mission = services.update_mission(user=request.user, mission_id=mission_id, update_dict=mission_in_dict)
