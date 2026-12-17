@@ -115,13 +115,17 @@ def parse_yaml(text: str) -> dict:
 # Applying changes
 # --------------------------------------------------------------------------
 def run_ansible(vault: Vault, tags: str) -> None:
-    if not (ANSIBLE / "inventory" / "hosts.ini").exists():
-        die("no inventory yet: run `terraform apply` in infra/v2/terraform first")
-    print(f"\n==> ansible-playbook site.yml --tags {tags}")
-    r = subprocess.run(["ansible-playbook", "site.yml", "--tags", tags,
-                        "--vault-password-file", vault.pass_file], cwd=ANSIBLE)
-    if r.returncode != 0:
-        die("Ansible failed; the change is saved, fix the error and run `gik-admin apply`")
+    """Apply to every server Terraform has written an inventory for (Oracle's
+    hosts.ini, AWS's hosts-aws.ini): the access list is shared by all."""
+    inventories = sorted((ANSIBLE / "inventory").glob("hosts*.ini"))
+    if not inventories:
+        die("no inventory yet: run `terraform apply` in infra/v2/terraform (or terraform-aws) first")
+    for inv in inventories:
+        print(f"\n==> ansible-playbook -i inventory/{inv.name} site.yml --tags {tags}")
+        r = subprocess.run(["ansible-playbook", "-i", str(inv), "site.yml", "--tags", tags,
+                            "--vault-password-file", vault.pass_file], cwd=ANSIBLE)
+        if r.returncode != 0:
+            die(f"Ansible failed on {inv.name}; the change is saved, fix the error and run `gik-admin apply`")
 
 
 # --------------------------------------------------------------------------
