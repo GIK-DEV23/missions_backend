@@ -91,6 +91,10 @@ http {
             proxy_pass http://django_backend;
         }
 
+        location /health/ {
+            proxy_pass http://django_backend;
+        }
+
         # Django's collectstatic output and uploads.
         location /static/ {
             alias /app/static/;
@@ -105,8 +109,11 @@ http {
             return 302 {{ app_scheme }}://{{ app_web_domains[0] }}/;
         }
 
+        # On the api host the /api prefix is optional: /auth/login is served
+        # as /api/auth/login. The prefixed form above keeps working too.
         location / {
-            return 404;
+            rewrite ^/(.*)$ /api/$1 break;
+            proxy_pass http://django_backend;
         }
     }
 
