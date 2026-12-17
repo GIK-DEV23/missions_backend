@@ -53,8 +53,10 @@ def get_missions_banner_dir(instance, filename):
 
 class Location(BaseModel):
     name = models.CharField(max_length=100)
+    # Official name is `name`; `local_name` is the area name admins add on top.
+    local_name = models.CharField(max_length=100, blank=True, null=True)
     category = models.CharField(choices=LocationCategoryType.choices, max_length=20)
-    description = models.CharField(max_length=255)
+    description = models.CharField(max_length=255, blank=True, null=True)
     parent_location = models.ForeignKey(
         'self',
         on_delete=models.SET_NULL,
@@ -72,6 +74,7 @@ class Location(BaseModel):
     def to_dict(self, request: HttpRequest = None) -> Dict[str, Any]:
         data = super().to_dict()
         data.update({
+            "local_name": self.local_name,
             "parent_location_id": self.parent_location.id if self.parent_location else None,
             "parent_location_name": self.parent_location.name if self.parent_location else None,
         })

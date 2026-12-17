@@ -37,6 +37,28 @@ def locations_list_api(request, filters: schemas.LocationsFilterSchema = Query(.
     return JsonResponse(response, safe=False)
 
 
+@router.get(
+    "locations/search/",
+    response={200: List[schemas.LocationOutSchema], 400: DetailOut},
+    auth=jwt_auth
+)
+@require_permission("list_locations")
+def locations_search_api(request, filters: schemas.LocationSearchSchema = Query(...)):
+    locations = selectors.locations_search(
+        q=filters.q,
+        category=filters.category,
+        parent_location_id=filters.parent_location_id,
+    )
+    response = paginate_response(
+        queryset=locations,
+        request=request,
+        schema=schemas.LocationOutSchema,
+        page=filters.page,
+        page_size=filters.page_size
+    )
+    return JsonResponse(response, safe=False)
+
+
 @router.post(
     "locations/create/",
     response={201: schemas.LocationOutSchema, 400: DetailOut},

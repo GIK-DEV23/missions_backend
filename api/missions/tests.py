@@ -1,10 +1,14 @@
 import datetime
+import json
+import tempfile
 import uuid
+from io import StringIO
 
+from django.core.management import call_command
 from django.test import TestCase
 
 from base.utils.exceptions import CustomValidationError
-from missions import services
+from missions import selectors, services
 from missions.constants import LocationCategoryType, PaymentTiming
 from missions.models import Location, MissionCategory, Mission
 from users.constants import GenderType
@@ -106,3 +110,89 @@ class ClientIdTests(TestCase):
             user=self.user, update_dict={"payment_timing": PaymentTiming.ON_ARRIVAL}, participant_id=participant.id
         )
         self.assertEqual(updated.payment_timing, PaymentTiming.ON_ARRIVAL)
+
+
+GEO_TREE = [
+    {"code": "047", "name": "Nairobi", "children": [
+        {"code": "K1", "name": "Westlands", "children": [
+            {"code": "W1", "name": "Kitisuru"},
+            {"code": "W2", "name": "Parklands"},
+        ]},
+    ]},
+    {"code": "022", "name": "Kiambu", "children": [
+        {"code": "K2", "name": "Thika Town", "children": [{"code": "W3", "name": "Township"}]},
+    ]},
+]
+
+
+class SeedLocationsTests(TestCase):
+    def _seed(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            json.dump(GEO_TREE, fh)
+        out = StringIO()
+        call_command("seed_locations", file=fh.name, stdout=out)
+        return out.getvalue()
+
+    def test_seed_links_levels_and_is_idempotent(self):
+        first = self._seed()
+        self.assertEqual(Location.objects.count(), 7)
+        self.assertIn("Total: created 7, skipped 0", first)
+        ward = Location.objects.get(name="Kitisuru")
+        self.assertEqual(ward.category, LocationCategoryType.WARD)
+        self.assertEqual(ward.parent_location.name, "Westlands")
+        self.assertEqual(ward.parent_location.category, LocationCategoryType.CONSTITUENCY)
+        self.assertEqual(ward.parent_location.parent_location.name, "Nairobi")
+        self.assertIsNone(ward.local_name)
+
+        second = self._seed()
+        self.assertEqual(Location.objects.count(), 7)
+        self.assertIn("Total: created 0, skipped 7", second)
+
+    def test_reseed_keeps_admin_local_name(self):
+        self._seed()
+        Location.objects.filter(name="Kitisuru").update(local_name="Kitisuru Estate")
+        self._seed()
+        self.assertEqual(Location.objects.get(name="Kitisuru").local_name, "Kitisuru Estate")
+
+
+class LocationSearchTests(TestCase):
+    def setUp(self):
+        self.nairobi = Location.objects.create(name="Nairobi", category=LocationCategoryType.COUNTY)
+        self.kiambu = Location.objects.create(name="Kiambu", category=LocationCategoryType.COUNTY)
+        self.westlands = Location.objects.create(
+            name="Westlands", local_name="Westie", category=LocationCategoryType.CONSTITUENCY,
+            parent_location=self.nairobi,
+        )
+        self.thika = Location.objects.create(
+            name="Thika Town", category=LocationCategoryType.CONSTITUENCY, parent_location=self.kiambu,
+        )
+
+    def names(self, **kwargs):
+        return sorted(selectors.locations_search(**kwargs).values_list("name", flat=True))
+
+    def test_q_matches_name_and_local_name_case_insensitively(self):
+        self.assertEqual(self.names(q="nairo"), ["Nairobi"])
+        self.assertEqual(self.names(q="WESTIE"), ["Westlands"])
+        self.assertEqual(self.names(q="  "), ["Kiambu", "Nairobi", "Thika Town", "Westlands"])
+
+    def test_category_and_parent_narrow_results(self):
+        self.assertEqual(self.names(category="county"), ["Kiambu", "Nairobi"])
+        self.assertEqual(self.names(parent_location_id=self.kiambu.id), ["Thika Town"])
+        self.assertEqual(self.names(q="t", category="constituency", parent_location_id=self.nairobi.id), ["Westlands"])
+
+
+class LocationOptionalFieldsTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="loc@example.com", password="pass1234", username="loc", first_name="L", last_name="U",
+        )
+
+    def test_create_with_local_name_and_no_description(self):
+        parent = Location.objects.create(name="Nairobi", category=LocationCategoryType.COUNTRY)
+        location = services.create_location(
+            user=self.user, name="Kasarani", category=LocationCategoryType.TOWN,
+            local_name="Kasa", parent_location_id=parent.id, description="",
+        )
+        self.assertEqual(location.local_name, "Kasa")
+        self.assertEqual(location.to_dict()["local_name"], "Kasa")
+        self.assertFalse(location.description)

@@ -23,7 +23,8 @@ def create_location(
     name: str,
     category: str,
     description: str = "",
-    parent_location_id: Optional[int] = None
+    parent_location_id: Optional[int] = None,
+    local_name: Optional[str] = None
 ) -> Location:
     """
     Create a new location.
@@ -41,8 +42,6 @@ def create_location(
     parent_location = None
     if category in ["county", "town"] and not parent_location_id:
         raise CustomValidationError("Parent location is required for county and town categories.")
-    if category == "town" and not description:
-        raise CustomValidationError("Description is required for town category.")
     if parent_location_id:
         parent_location = location_details(parent_location_id)
     if category == "country" and parent_location:
@@ -53,7 +52,8 @@ def create_location(
         name=name,
         category=category,
         description=description,
-        parent_location=parent_location
+        parent_location=parent_location,
+        defaults={"local_name": local_name or None}
     )
     log_audit_event(
         user=user,
