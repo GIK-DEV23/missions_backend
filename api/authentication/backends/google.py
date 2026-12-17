@@ -1,7 +1,6 @@
 """
 Updated Google OAuth authentication backend implementation.
 """
-from pprint import pprint
 from typing import Dict, Optional, Tuple
 
 import requests
@@ -44,7 +43,7 @@ class GoogleAuthBackend(AuthBackend):
     USER_INFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo'
     AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 
-    def __init__(self, config: Dict = None):
+    def __init__(self, config: Optional[Dict] = None):
         super().__init__(config)
         # Required config parameters
         self.client_id = self.config.get('client_id', getattr(settings, 'GOOGLE_CLIENT_ID', None))
@@ -234,7 +233,6 @@ class GoogleAuthBackend(AuthBackend):
         }
         try:
             response = requests.post(self.TOKEN_URL, data=payload)
-            pprint("payload: {}, response: {}".format(payload, response.text))
             return response.json()
         except requests.RequestException as e:
             return {'error': 'request_failed', 'error_description': str(e)}

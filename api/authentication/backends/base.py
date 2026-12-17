@@ -6,6 +6,7 @@ from pprint import pprint
 from typing import Any, Dict, Optional, Tuple
 
 from django.http import HttpRequest
+from django.utils.functional import Promise
 
 
 class AuthBackend(ABC):
@@ -18,10 +19,10 @@ class AuthBackend(ABC):
     """
 
     # Unique identifier for the auth backend type
-    name: str = None
+    name: str = ""
 
     # Human-readable display name
-    display_name: str = None
+    display_name: str | Promise | None = None
 
     # Whether this backend can be used for user registration
     supports_registration: bool = False
@@ -29,7 +30,7 @@ class AuthBackend(ABC):
     # Whether this backend requires additional configuration
     requires_config: bool = False
 
-    def __init__(self, config: Dict[str, Any] = None):
+    def __init__(self, config: Optional[Dict[str, Any]] = None):
         """
         Initialize the auth backend with optional configuration.
 
@@ -103,7 +104,7 @@ class AuthBackend(ABC):
         return None
 
     def __str__(self) -> str:
-        return self.display_name or self.name
+        return str(self.display_name or self.name)
 
     def decode_token(self, access_token: str) -> dict:
         raise NotImplementedError(
