@@ -12,6 +12,10 @@ on:
       - main
   workflow_dispatch: {}
 
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
 jobs:
   #  TODO: Add ci segment for tests before deployment
   deploy:
@@ -33,9 +37,23 @@ jobs:
           echo "Syncing config from git..."
           git fetch --all
           git reset --hard origin/main
+          set -e
           echo "Pulling prebuilt image and restarting..."
           docker compose pull
-          docker compose up -d
+          # Wait until every service is healthy. If Compose leaves a container
+          # created but not started, run it again; fail the job (so it shows
+          # red in Actions) if the API is still not healthy.
+          for attempt in 1 2 3; do
+            if docker compose up -d --remove-orphans --wait --wait-timeout 180; then
+              break
+            fi
+            echo "Attempt $attempt did not finish healthy; retrying in 10s..."
+            sleep 10
+          done
+          docker compose ps
+          status=$(docker inspect -f '{{.State.Health.Status}}' missions_backend)
+          echo "Backend health: $status"
+          test "$status" = healthy
           docker image prune -f
           echo "Deployment complete!"
           EOF
