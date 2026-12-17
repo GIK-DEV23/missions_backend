@@ -12,17 +12,19 @@ This document specifies the backend compliance features required to support GDPR
 | Feature | Mobile Status | Backend Status |
 |---------|--------------|----------------|
 | Consent tracking on souls | ✅ Exists (`consent_given` field) | ✅ Exists |
-| Account deletion | ✅ Done (`delete_account_screen.dart`) | ✅ Exists (`DELETE /users/me/`) |
+| Account deletion | ✅ Done (`delete_account_screen.dart`) | ✅ Exists (`DELETE /users/me/`, 30-day grace, erased by `run_due_erasures`) |
 | Deletion audit ledger | ✅ Done (local SQLite `DeletionLedger`) | ❌ **Pending** |
 | Consent audit trail | ✅ Done (local SQLite `ConsentRecords`) | ❌ **Pending** |
-| Data export | ✅ Done (local `DataExportService`) | ❌ **Pending** |
+| Data export | ✅ Done (local `DataExportService`) | ✅ Exists (`GET /users/me/data-export/`) |
 | Consent sync to server | ❌ Not implemented | ❌ **Pending** |
 
 ---
 
 ## 1. Data Export Endpoint
 
-### `GET /api/users/me/export/`
+### `GET /api/users/me/data-export/`
+
+*Implemented at this path (not `/me/export/`). Returns JSON in the body; no `Content-Disposition` header. Ids are integers. See `moderation.selectors.build_data_export` for the exact fields.*
 
 Returns all personal data associated with the authenticated user as a JSON download.
 
@@ -273,7 +275,7 @@ class ConsentAuditLog(models.Model):
 
 | Endpoint | Permission Required |
 |----------|---------------------|
-| `GET /users/me/export/` | Authenticated (own data only) |
+| `GET /users/me/data-export/` | Authenticated (own data only) |
 | `POST /audit/deletion-records/` | Authenticated |
 | `GET /audit/deletion-records/` | Authenticated (own) or `audit_logs` (admin) |
 | `POST /audit/consent-records/` | Authenticated |
@@ -285,7 +287,7 @@ class ConsentAuditLog(models.Model):
 
 - [ ] Create `DeletionAuditLog` model + migration
 - [ ] Create `ConsentAuditLog` model + migration
-- [ ] Implement `GET /users/me/export/` endpoint
+- [x] Implement `GET /users/me/data-export/` endpoint
 - [ ] Implement `POST /audit/deletion-records/` endpoint
 - [ ] Implement `GET /audit/deletion-records/` endpoint
 - [ ] Implement `POST /audit/consent-records/` endpoint

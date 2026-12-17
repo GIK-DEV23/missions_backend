@@ -53,6 +53,8 @@ If you are an app user, or an individual whose information was recorded by a mis
 - Correction of inaccurate data.
 - Deletion of your data, subject to legitimate record-keeping needs.
 
+App users can request a copy of their own data, and deletion of their account, through the app or by contacting us. Deletion takes effect 30 days after the request, and you can cancel it until then. Content you published stays visible without your name, and records the ministry needs for follow-up are kept without your identity attached.
+
 To make a request, contact [ministry contact email/phone to be filled in].
 
 ## 9. Security

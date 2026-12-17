@@ -317,6 +317,12 @@ def delete_own_account_api(request):
     ))
 
 
+@router.get("/me/data-export/", response={200: dict}, auth=jwt_auth)
+def export_own_data_api(request):
+    """Data access (DPA): everything held about the caller, as JSON. Owner-scoped."""
+    return 200, moderation_selectors.build_data_export(request.user)
+
+
 @router.get(
     "/me/deletion/",
     response={200: moderation_schemas.DeletionInfoOut, 404: DetailOut},
