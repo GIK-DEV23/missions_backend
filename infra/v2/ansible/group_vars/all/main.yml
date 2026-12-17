@@ -85,7 +85,9 @@ app_env:
   DATABASE_HOST: db
   DATABASE_PORT: "5432"
   REDIS_URL: redis://redis:6379/1
-  DJANGO_SUPERUSER_USERNAME: admin
+  # Must match the admin row's username (derived from the email) until PR #7
+  # (superuser_setup.py checks by email) is in the deployed image.
+  DJANGO_SUPERUSER_USERNAME: godinkenya_dev
   # CI pushes to ghcr.io/<repo owner, lowercased>/missions_backend.
   BACKEND_IMAGE: ghcr.io/gik-dev23/missions_backend:latest
   WATCHTOWER_INTERVAL: "60"

@@ -64,8 +64,14 @@
       register: app_certbot
       changed_when: "'Successfully received' in app_certbot.stdout"
 
+    # A block's `when` is re-checked for every task inside it, so decide
+    # once: otherwise setting app_tls_ready below skips the re-render.
+    - name: Decide whether to switch to HTTPS now
+      ansible.builtin.set_fact:
+        app_tls_switch: "{{ not app_tls_ready }}"
+
     - name: Switch to HTTPS
-      when: not app_tls_ready
+      when: app_tls_switch | bool
       block:
         - name: Note that HTTPS is ready
           ansible.builtin.set_fact:
