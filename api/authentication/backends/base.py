@@ -2,7 +2,6 @@
 Base authentication backend classes and interfaces.
 """
 from abc import ABC, abstractmethod
-from pprint import pprint
 from typing import Any, Dict, Optional, Tuple
 
 from django.http import HttpRequest

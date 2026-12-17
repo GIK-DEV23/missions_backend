@@ -1,10 +1,15 @@
-from django.core import mail
-from django.test import SimpleTestCase, TestCase
-from django.utils import timezone
+from unittest.mock import MagicMock, patch
 from datetime import timedelta
 
+from django.core import mail
+from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.utils import timezone
+
 from authentication import services
-from authentication.backends.google import credential_kwarg_for_token
+from authentication.backends.google import (
+    GoogleAuthBackend,
+    credential_kwarg_for_token,
+)
 from authentication.models import PasswordResetToken
 from base.utils.exceptions import CustomValidationError
 from users.models import User
@@ -20,6 +25,83 @@ class GoogleTokenKindTests(SimpleTestCase):
             credential_kwarg_for_token("ya29.a0AfH6SMBexample"),
             "access_token",
         )
+
+
+class GoogleAuthBackendTests(SimpleTestCase):
+    def setUp(self):
+        self.backend = GoogleAuthBackend(
+            config={"client_id": "our-client.apps.googleusercontent.com"}
+        )
+
+    @patch("authentication.backends.google.id_token.verify_oauth2_token")
+    def test_id_token_requires_verified_email(self, verify):
+        verify.return_value = {
+            "sub": "google-sub",
+            "email": "a@example.com",
+            "email_verified": False,
+        }
+        ok, _, err = self.backend._authenticate_with_id_token("jwt")
+        self.assertFalse(ok)
+        self.assertEqual(err, "Google email is not verified")
+
+    @patch("authentication.backends.google.requests.get")
+    def test_access_token_rejects_foreign_audience(self, get):
+        tokeninfo = MagicMock()
+        tokeninfo.json.return_value = {
+            "azp": "other-app.apps.googleusercontent.com",
+            "aud": "other-app.apps.googleusercontent.com",
+            "sub": "google-sub",
+        }
+        get.return_value = tokeninfo
+        ok, _, err = self.backend._authenticate_with_access_token("ya29.x")
+        self.assertFalse(ok)
+        self.assertIn("not issued to this application", err)
+        get.assert_called_once()
+
+    @patch("authentication.backends.google.requests.get")
+    def test_access_token_accepts_our_azp_when_email_verified(self, get):
+        tokeninfo = MagicMock()
+        tokeninfo.json.return_value = {
+            "azp": "our-client.apps.googleusercontent.com",
+            "aud": "https://www.googleapis.com/oauth2/v3/userinfo",
+            "sub": "google-sub",
+            "email_verified": "true",
+        }
+        userinfo = MagicMock()
+        userinfo.json.return_value = {
+            "sub": "google-sub",
+            "email": "a@example.com",
+            "email_verified": True,
+            "given_name": "Ada",
+        }
+        get.side_effect = [tokeninfo, userinfo]
+        ok, data, err = self.backend._authenticate_with_access_token("ya29.x")
+        self.assertTrue(ok)
+        self.assertIsNone(err)
+        self.assertEqual(data["email"], "a@example.com")
+
+    @patch("authentication.backends.google.requests.get")
+    @patch("authentication.backends.google.id_token.verify_oauth2_token")
+    def test_jwt_access_token_falls_back_to_introspection(self, verify, get):
+        verify.side_effect = ValueError("Token is not an ID token")
+        tokeninfo = MagicMock()
+        tokeninfo.json.return_value = {
+            "azp": "our-client.apps.googleusercontent.com",
+            "aud": "our-client.apps.googleusercontent.com",
+            "sub": "google-sub",
+        }
+        userinfo = MagicMock()
+        userinfo.json.return_value = {
+            "sub": "google-sub",
+            "email": "a@example.com",
+            "email_verified": True,
+        }
+        get.side_effect = [tokeninfo, userinfo]
+        request = RequestFactory().post("/api/auth/social")
+        ok, data, err = self.backend.authenticate(request, id_token="a.b.c")
+        self.assertTrue(ok)
+        self.assertIsNone(err)
+        self.assertEqual(data["provider_user_id"], "google-sub")
 
 
 class PasswordResetTests(TestCase):
