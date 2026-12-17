@@ -8,6 +8,14 @@
     name: certbot
     state: present
 
+# certbot only creates this on its first run, and we created /etc/letsencrypt
+# earlier (nginx mounts it), so make sure it exists.
+- name: Create certbot's deploy-hook directory
+  ansible.builtin.file:
+    path: /etc/letsencrypt/renewal-hooks/deploy
+    state: directory
+    mode: "0755"
+
 - name: Reload nginx whenever a certificate renews
   ansible.builtin.copy:
     dest: /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
@@ -29,7 +37,7 @@
   ansible.builtin.set_fact:
     app_dns_pending: >-
       {{ app_dns.results
-         | rejectattr('stdout', 'search', '^' ~ (ansible_host | regex_escape) ~ '\\s')
+         | rejectattr('stdout', 'search', '^' ~ (ansible_host | regex_escape) ~ '\s')
          | map(attribute='item') | list }}
 
 - name: Explain the DNS records still needed
