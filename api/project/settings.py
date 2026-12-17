@@ -196,6 +196,39 @@ STATIC_ROOT = Path(BASE_DIR.parent, "static")
 MEDIA_ROOT = BASE_DIR.parent / "media"
 MEDIA_URL = "/media/"
 
+# Uploads (media) go to Cloudflare R2 when R2_BUCKET_NAME is set, otherwise to
+# MEDIA_ROOT on local disk (development, tests). Static files stay local.
+# R2 speaks the S3 API, so this uses django-storages' S3 backend.
+R2_BUCKET_NAME = config("R2_BUCKET_NAME", default="")
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+}
+if R2_BUCKET_NAME:
+    # R2_PUBLIC_DOMAIN: a custom domain connected to the bucket (e.g.
+    # media.example.com) makes file URLs plain public links. Left empty, the
+    # bucket stays private and each URL is signed and expires after
+    # R2_URL_EXPIRE_SECONDS, so only people given the link by the API can open it.
+    R2_PUBLIC_DOMAIN = config("R2_PUBLIC_DOMAIN", default="")
+    STORAGES["default"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "bucket_name": R2_BUCKET_NAME,
+            "endpoint_url": f"https://{config('R2_ACCOUNT_ID')}.r2.cloudflarestorage.com",
+            "access_key": config("R2_ACCESS_KEY_ID"),
+            "secret_key": config("R2_SECRET_ACCESS_KEY"),
+            "region_name": "auto",
+            "signature_version": "s3v4",
+            "addressing_style": "virtual",
+            "default_acl": None,  # R2 has no object ACLs
+            "file_overwrite": False,  # never replace an existing upload
+            "custom_domain": R2_PUBLIC_DOMAIN or None,
+            "querystring_auth": not R2_PUBLIC_DOMAIN,
+            "querystring_expire": config("R2_URL_EXPIRE_SECONDS", default=3600, cast=int),
+            "object_parameters": {"CacheControl": "public, max-age=604800"},
+        },
+    }
+
 DATA_UPLOAD_MAX_MEMORY_SIZE = 20 * 1024 * 1024  # 20 MB
 FILE_UPLOAD_MAX_MEMORY_SIZE = 20 * 1024 * 1024  # 20 MB
 
