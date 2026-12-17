@@ -16,7 +16,7 @@ from ninja.errors import HttpError
 
 from audit_logs.constants import ActionType
 from audit_logs.services import log_audit_event
-from base.utils.exceptions import CustomValidationError, ForbiddenError, handle_cleaning_error
+from base.utils.exceptions import CustomValidationError, ForbiddenError, NotFoundError, handle_cleaning_error
 from base.utils.file_parser import FileParser
 from base.utils.helpers import validate_date, resolve_fk_by_client_id, normalize_kenyan_phone
 from missions.selectors import location_details, mission_details
@@ -57,7 +57,13 @@ def _resolve_personal_mission(user, data: dict):
                 "Soul create/update: both personal_mission (int) and "
                 "personal_mission_client_id supplied; using int."
             )
-        return  # FK_RESOLVERS will handle the int lookup as usual
+        try:
+            PersonalMission.objects.get(id=data["personal_mission"], owner=user)
+        except PersonalMission.DoesNotExist:
+            raise NotFoundError(
+                "PersonalMission with ID {} does not exist".format(data["personal_mission"])
+            )
+        return
 
     if client_id is None:
         return  # no mission link requested
@@ -214,6 +220,8 @@ def create_soul(user, data) -> Soul:
                 
     except HttpError:
         raise
+    except NotFoundError:
+        raise
     except ValidationError as e:
         error_message = handle_cleaning_error(e)
         raise CustomValidationError(error_message)
@@ -257,6 +265,8 @@ def update_soul(user, soul_id, data) -> Soul:
                 is_successful=True
             )
     except HttpError:
+        raise
+    except NotFoundError:
         raise
     except ValidationError as e:
         error_message = handle_cleaning_error(e)

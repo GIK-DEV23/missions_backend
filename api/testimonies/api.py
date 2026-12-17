@@ -24,7 +24,9 @@ router = Router(tags=["testimonies"])
 )
 @require_permission("list_testimonies")
 def testimonies_list_api(request, filters: schemas.TestimonyAndMiracleFilterSchema = Query(...)):
-    qs = selectors.testimonies_list(filters=filters.dict() if filters else None)
+    qs = selectors.testimonies_list(
+        user=request.user, filters=filters.dict() if filters else None
+    )
     response = paginate_response(
         queryset=qs,
         request=request,
@@ -58,7 +60,9 @@ def create_testimony_api(request, testimony_in: schemas.TestimonyCreateSchema = 
 )
 @require_permission("list_miracles")
 def miracles_list_api(request, filters: schemas.TestimonyAndMiracleFilterSchema = Query(...)):
-    qs = selectors.miracles_list(filters=filters.dict() if filters else None)
+    qs = selectors.miracles_list(
+        user=request.user, filters=filters.dict() if filters else None
+    )
     response = paginate_response(
         queryset=qs,
         request=request,

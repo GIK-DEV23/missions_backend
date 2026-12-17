@@ -9,7 +9,7 @@ from souls import services
 from souls.constants import JourneyStage, ContactOutcome, ProgressUpdateType, ProgressUpdateOutcome
 from souls.models import Soul
 from users.constants import GenderType, AgeGroupCategory
-from users.models import User
+from users.models import Role, User
 
 
 class ClientIdTests(TestCase):
@@ -477,3 +477,77 @@ class FullNameAndPhoneTests(TestCase):
         })
         self.assertEqual(soul.first_name, "Legacy")
         self.assertEqual(str(soul.phone_number), "+254712345699")
+
+
+class PersonalSoulListAndMissionLinkTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            email="owner@example.com", password="pass1234", username="owner"
+        )
+        self.staff_user = User.objects.create_user(
+            email="staff@example.com", password="pass1234", username="staff"
+        )
+        staff_role, _ = Role.objects.get_or_create(name="staff", defaults={"permissions": []})
+        self.staff_user.roles.add(staff_role)
+        self.other = User.objects.create_user(
+            email="other@example.com", password="pass1234", username="other"
+        )
+
+    def _soul_data(self, **overrides):
+        data = {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "phone_number": "+254700000081",
+            "gender": GenderType.FEMALE,
+            "age_group": AgeGroupCategory.ADULT,
+            "status": JourneyStage.NEW_BELIEVER,
+            "date_added": "2026-01-01",
+            "user": self.owner.id,
+        }
+        data.update(overrides)
+        return data
+
+    def test_staff_list_hides_other_users_personal_souls(self):
+        from souls import selectors
+
+        personal = services.create_soul(
+            self.owner, self._soul_data(is_personal=True, phone_number="+254700000082")
+        )
+        official = services.create_soul(
+            self.owner, self._soul_data(is_personal=False, phone_number="+254700000083")
+        )
+        ids = set(selectors.list_souls(self.staff_user).values_list("id", flat=True))
+        self.assertIn(official.id, ids)
+        self.assertNotIn(personal.id, ids)
+
+    def test_staff_cannot_filter_back_to_others_personal_souls(self):
+        from souls import selectors
+
+        personal = services.create_soul(
+            self.owner, self._soul_data(is_personal=True, phone_number="+254700000084")
+        )
+        ids = set(
+            selectors.list_souls(self.staff_user, filters={"is_personal": True}).values_list(
+                "id", flat=True
+            )
+        )
+        self.assertNotIn(personal.id, ids)
+
+    def test_cannot_attach_soul_to_another_users_personal_mission(self):
+        from personal_missions import services as pm_services
+        from personal_missions.constants import PersonalMissionType, PersonalMissionRhythm
+
+        other_pm = pm_services.create_personal_mission(
+            self.other,
+            {
+                "name": "Other mission",
+                "type": PersonalMissionType.ONGOING,
+                "start_date": "2026-01-01",
+                "rhythm": PersonalMissionRhythm.WEEKLY,
+                "rhythm_day": 6,
+            },
+        )
+        with self.assertRaises(NotFoundError):
+            services.create_soul(
+                self.owner, self._soul_data(personal_mission=other_pm.id)
+            )
