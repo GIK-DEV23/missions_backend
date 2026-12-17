@@ -9,7 +9,7 @@ from authentication.permissions import has_role_type
 from base.utils.exceptions import NotFoundError
 from testimonies.filters import TestimonyFilter, MiracleFilter
 from testimonies.models import Testimony, Miracle
-from testimonies.constants import ReviewStatus
+from testimonies.constants import ReviewStatus, SubmissionVisibility
 
 
 def _is_privileged_lister(user) -> bool:
@@ -40,7 +40,7 @@ def testimonies_list(user, filters: Optional[dict] = None):
 def featured_testimonies_list(limit: int = 5):
     """
     Get testimonies that have been selected by admins for featuring.
-    These are public testimonies that are both:
+    These are non-private testimonies that are:
     - is_selected=True (admin selected)
     - review_status='approved' (approved for publication)
     - Either no expiry (featured_until is null) or expiry is in the future
@@ -51,7 +51,7 @@ def featured_testimonies_list(limit: int = 5):
     return Testimony.objects.select_related('soul', 'user', 'mission').filter(
         is_selected=True,
         review_status=ReviewStatus.APPROVED,
-    ).filter(
+    ).exclude(visibility=SubmissionVisibility.PRIVATE).filter(
         Q(featured_until__isnull=True) | Q(featured_until__gt=now)
     ).order_by('feature_order', '-updated_at', '-created_at')[:limit]
 

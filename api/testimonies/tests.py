@@ -1,12 +1,15 @@
 import uuid
+from datetime import timedelta
 
 from django.test import TestCase
+from django.utils import timezone
 
 from base.utils.exceptions import CustomValidationError
 from souls import services as soul_services
 from souls.constants import JourneyStage
-from testimonies import services
+from testimonies import selectors, services
 from testimonies.constants import ReviewStatus, SubmissionVisibility
+from testimonies.models import Testimony
 from users.constants import GenderType, AgeGroupCategory
 from users.models import User
 
@@ -115,6 +118,46 @@ class ReviewWorkflowTests(TestCase):
         })
         self.assertEqual(testimony.personal_mission_id, pm.id)
         self.assertTrue(testimony.is_personal)
+
+
+
+class FeaturedTestimonyTests(TestCase):
+    def test_private_testimony_cannot_be_featured(self):
+        testimony = Testimony.objects.create(
+            title="Private testimony", content="Private content",
+            review_status=ReviewStatus.APPROVED, visibility=SubmissionVisibility.PRIVATE,
+        )
+
+        with self.assertRaises(CustomValidationError):
+            services.feature_testimony(testimony.id)
+
+        testimony.refresh_from_db()
+        self.assertFalse(testimony.is_selected)
+
+    def test_featured_list_excludes_previously_featured_private_testimony(self):
+        private = Testimony.objects.create(
+            title="Private testimony", content="Private content", is_selected=True,
+            review_status=ReviewStatus.APPROVED, visibility=SubmissionVisibility.PRIVATE,
+        )
+        public = Testimony.objects.create(
+            title="Public testimony", content="Public content", is_selected=True,
+            review_status=ReviewStatus.APPROVED,
+        )
+
+        featured = list(selectors.featured_testimonies_list())
+        self.assertIn(public, featured)
+        self.assertNotIn(private, featured)
+
+    def test_expired_testimony_can_be_featured_again(self):
+        testimony = Testimony.objects.create(
+            title="Expired testimony", content="Public content", is_selected=True,
+            review_status=ReviewStatus.APPROVED, featured_until=timezone.now() - timedelta(days=1),
+        )
+
+        self.assertNotIn(testimony, selectors.featured_testimonies_list())
+        renewed = services.feature_testimony(testimony.id, duration_days=30)
+        self.assertGreater(renewed.featured_until, timezone.now())
+        self.assertIn(renewed, selectors.featured_testimonies_list())
 
 
 class PersonalTestimonyListTests(TestCase):
