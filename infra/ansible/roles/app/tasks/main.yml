@@ -33,54 +33,58 @@
 
 # ---------------------------------------------------------------------------
 # Read-only GitHub deploy key, so the server can pull the private repo
-# (the GitHub Actions deploy runs `git fetch` here).
+# (the GitHub Actions deploy runs `git fetch` here). Only for SSH repo URLs;
+# a public repo over HTTPS needs none.
 # ---------------------------------------------------------------------------
-- name: Generate the server's GitHub deploy key
-  become: true
-  become_user: "{{ deploy_user }}"
-  ansible.builtin.command: >
-    ssh-keygen -t ed25519 -N "" -C "{{ deploy_user }}@{{ inventory_hostname }}"
-    -f /home/{{ deploy_user }}/.ssh/id_ed25519
-  args:
-    creates: "/home/{{ deploy_user }}/.ssh/id_ed25519"
+- name: Set up GitHub access for a private repo
+  when: app_repo is match('git@')
+  block:
+    - name: Generate the server's GitHub deploy key
+      become: true
+      become_user: "{{ deploy_user }}"
+      ansible.builtin.command: >
+        ssh-keygen -t ed25519 -N "" -C "{{ deploy_user }}@{{ inventory_hostname }}"
+        -f /home/{{ deploy_user }}/.ssh/id_ed25519
+      args:
+        creates: "/home/{{ deploy_user }}/.ssh/id_ed25519"
 
-- name: Fetch GitHub's host keys
-  ansible.builtin.command: ssh-keyscan -t ed25519,ecdsa,rsa github.com
-  register: app_github_host_keys
-  changed_when: false
+    - name: Fetch GitHub's host keys
+      ansible.builtin.command: ssh-keyscan -t ed25519,ecdsa,rsa github.com
+      register: app_github_host_keys
+      changed_when: false
 
-- name: Trust GitHub's host keys
-  become: true
-  become_user: "{{ deploy_user }}"
-  ansible.builtin.known_hosts:
-    name: github.com
-    key: "{{ item }}"
-    path: "/home/{{ deploy_user }}/.ssh/known_hosts"
-  loop: "{{ app_github_host_keys.stdout_lines | reject('match', '^#') | list }}"
+    - name: Trust GitHub's host keys
+      become: true
+      become_user: "{{ deploy_user }}"
+      ansible.builtin.known_hosts:
+        name: github.com
+        key: "{{ item }}"
+        path: "/home/{{ deploy_user }}/.ssh/known_hosts"
+      loop: "{{ app_github_host_keys.stdout_lines | reject('match', '^#') | list }}"
 
-- name: Check the server can read the repository # noqa: command-instead-of-module (the git module cannot just test access)
-  become: true
-  become_user: "{{ deploy_user }}"
-  ansible.builtin.command: git ls-remote --heads {{ app_repo }}
-  register: app_repo_access
-  changed_when: false
-  failed_when: false
+    - name: Check the server can read the repository # noqa: command-instead-of-module (the git module cannot just test access)
+      become: true
+      become_user: "{{ deploy_user }}"
+      ansible.builtin.command: git ls-remote --heads {{ app_repo }}
+      register: app_repo_access
+      changed_when: false
+      failed_when: false
 
-- name: Read the deploy key
-  when: app_repo_access.rc != 0
-  ansible.builtin.slurp:
-    src: "/home/{{ deploy_user }}/.ssh/id_ed25519.pub"
-  register: app_deploy_pubkey
+    - name: Read the deploy key
+      when: app_repo_access.rc != 0
+      ansible.builtin.slurp:
+        src: "/home/{{ deploy_user }}/.ssh/id_ed25519.pub"
+      register: app_deploy_pubkey
 
-- name: Stop until the deploy key is added on GitHub
-  when: app_repo_access.rc != 0
-  ansible.builtin.fail:
-    msg: |
-      The server cannot read {{ app_repo }} yet.
-      Add this public key on GitHub: repo -> Settings -> Deploy keys -> Add deploy key
-      (leave "Allow write access" unticked), then re-run the playbook.
+    - name: Stop until the deploy key is added on GitHub
+      when: app_repo_access.rc != 0
+      ansible.builtin.fail:
+        msg: |
+          The server cannot read {{ app_repo }} yet.
+          Add this public key on GitHub: repo -> Settings -> Deploy keys -> Add deploy key
+          (leave "Allow write access" unticked), then re-run the playbook.
 
-      {{ app_deploy_pubkey.content | b64decode | trim }}
+          {{ app_deploy_pubkey.content | b64decode | trim }}
 
 # ---------------------------------------------------------------------------
 # Code and config

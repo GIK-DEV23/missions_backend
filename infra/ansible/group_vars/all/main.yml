@@ -35,7 +35,10 @@ backup_offsite_media: true
 # App
 # ---------------------------------------------------------------------------
 app_dir: /opt/missions/app
-app_repo: git@github.com:GIK-DEV23/missions_backend.git
+# Public repo: cloned over HTTPS, no credentials needed. If it ever goes
+# private, switch to git@github.com:GIK-DEV23/missions_backend.git and the
+# app role sets up a read-only deploy key (the org must allow deploy keys).
+app_repo: https://github.com/GIK-DEV23/missions_backend.git
 app_branch: main
 
 # Pull the private GHCR image with this account. Leave the token in vault.yml
