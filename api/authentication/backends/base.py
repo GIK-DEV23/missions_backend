@@ -105,5 +105,7 @@ class AuthBackend(ABC):
     def __str__(self) -> str:
         return self.display_name or self.name
 
-    def decode_token(self, access_token):
-        pass
+    def decode_token(self, access_token: str) -> dict:
+        raise NotImplementedError(
+            f"{self.name} backend does not support token decoding"
+        )

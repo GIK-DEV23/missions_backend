@@ -15,6 +15,17 @@ from authentication.backends.registry import register_backend
 from authentication.constants import AuthBackendType
 
 
+def credential_kwarg_for_token(token: str) -> str:
+    """Choose authenticate() kwarg for a Google credential.
+
+    Souls app Google Sign-In sends a JWT ID token. Web clients may send an
+    opaque access token instead. A JWT has exactly two dots.
+    """
+    if token.count(".") == 2:
+        return "id_token"
+    return "access_token"
+
+
 @register_backend
 class GoogleAuthBackend(AuthBackend):
     """

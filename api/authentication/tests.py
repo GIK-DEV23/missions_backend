@@ -1,12 +1,25 @@
 from django.core import mail
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 from datetime import timedelta
 
 from authentication import services
+from authentication.backends.google import credential_kwarg_for_token
 from authentication.models import PasswordResetToken
 from base.utils.exceptions import CustomValidationError
 from users.models import User
+
+
+class GoogleTokenKindTests(SimpleTestCase):
+    def test_jwt_is_verified_as_id_token(self):
+        jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIn0.signature"
+        self.assertEqual(credential_kwarg_for_token(jwt), "id_token")
+
+    def test_opaque_google_access_token_uses_userinfo(self):
+        self.assertEqual(
+            credential_kwarg_for_token("ya29.a0AfH6SMBexample"),
+            "access_token",
+        )
 
 
 class PasswordResetTests(TestCase):
