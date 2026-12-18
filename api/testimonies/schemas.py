@@ -21,6 +21,7 @@ class TestimonyCreateSchema(Schema):
     user_id: Optional[int] = None
     mission_id: Optional[int] = None
     personal_mission_id: Optional[int] = None
+    personal_mission_client_id: Optional[uuid.UUID] = None
     is_personal: bool = False
     visibility: SubmissionVisibility = SubmissionVisibility.PUBLIC
     third_party_consent: bool = False
@@ -69,6 +70,7 @@ class TestimonyAndMiracleFilterSchema(BaseQuery):
     soul_id: Optional[int] = None
     user_id: Optional[int] = None
     mission_id: Optional[int] = None
+    personal_mission_id: Optional[int] = None
     created_before: Optional[datetime.date] = None
     created_after: Optional[datetime.date] = None
     is_selected: Optional[bool] = None

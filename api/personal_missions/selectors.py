@@ -1,6 +1,7 @@
 from datetime import date
 from typing import Any, Dict, List, Optional
 
+from django.db.models import Count
 from django.utils import timezone
 
 from base.utils.exceptions import NotFoundError
@@ -38,6 +39,10 @@ def list_personal_missions_with_rhythm(user, include_archived: bool = False) -> 
     queryset = (
         PersonalMission.objects
         .filter(owner=user)
+        .annotate(
+            souls_count=Count("souls", distinct=True),
+            testimonies_count=Count("testimonies", distinct=True),
+        )
         .prefetch_related("met_periods")
         .order_by('-updated_at', '-created_at')
     )
@@ -58,6 +63,10 @@ def list_archived_personal_missions_with_rhythm(user) -> List[Dict[str, Any]]:
     missions = (
         PersonalMission.objects
         .filter(owner=user, archived_at__isnull=False)
+        .annotate(
+            souls_count=Count("souls", distinct=True),
+            testimonies_count=Count("testimonies", distinct=True),
+        )
         .prefetch_related("met_periods")
         .order_by('-archived_at', '-updated_at')
     )
@@ -88,6 +97,14 @@ def serialize_mission_with_rhythm(
     
     # Start with base mission data
     data = mission.to_dict()
+    # List querysets annotate these; single instances (create/update/archive) count here.
+    # All review statuses count: these are the owner's own records.
+    souls_count = getattr(mission, "souls_count", None)
+    testimonies_count = getattr(mission, "testimonies_count", None)
+    data["souls_count"] = souls_count if souls_count is not None else mission.souls.count()
+    data["testimonies_count"] = (
+        testimonies_count if testimonies_count is not None else mission.testimonies.count()
+    )
     
     # Handle missions with no rhythm tracking
     if mission.rhythm == "none":

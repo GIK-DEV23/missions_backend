@@ -49,7 +49,7 @@ def create_testimony_api(request, testimony_in: schemas.TestimonyCreateSchema = 
     data = testimony_in.dict()
     if photo:
         data['photo'] = photo
-    testimony = services.create_testimony(data)
+    testimony = services.create_testimony(data, caller=request.user)
     return 201, schemas.TestimonyOutSchema(**testimony.to_dict(request))
 
 

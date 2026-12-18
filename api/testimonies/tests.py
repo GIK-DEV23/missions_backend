@@ -183,3 +183,98 @@ class PersonalTestimonyListTests(TestCase):
         ids = set(selectors.testimonies_list(staff_user).values_list("id", flat=True))
         self.assertIn(official.id, ids)
         self.assertNotIn(personal.id, ids)
+
+
+class PersonalMissionLinkTests(TestCase):
+    def setUp(self):
+        from personal_missions import services as pm_services
+        from personal_missions.constants import PersonalMissionType
+
+        self.owner = User.objects.create_user(
+            email="link-owner@example.com", password="pass1234", username="linkowner",
+        )
+        self.other = User.objects.create_user(
+            email="link-other@example.com", password="pass1234", username="linkother",
+        )
+        self.pm = pm_services.create_personal_mission(self.owner, {
+            "name": "Thika Bus Outreach", "type": PersonalMissionType.ONE_TIME,
+            "start_date": "2026-01-01",
+        })
+
+    def _soul(self, personal_mission=None):
+        return soul_services.create_soul(self.owner, {
+            "first_name": "Jane", "last_name": "Doe",
+            "phone_number": "+254700000001",
+            "gender": GenderType.FEMALE, "age_group": AgeGroupCategory.ADULT,
+            "status": JourneyStage.NEW_BELIEVER, "date_added": "2026-01-01",
+            "client_id": uuid.uuid4(),
+            "personal_mission": personal_mission.id if personal_mission else None,
+            "is_personal": personal_mission is not None,
+        })
+
+    def test_create_links_soul_personal_mission_when_not_sent(self):
+        soul = self._soul(self.pm)
+        self.assertEqual(soul.personal_mission_id, self.pm.id)
+        t = services.create_testimony(
+            {"title": "T", "content": "C", "soul_id": soul.id}, caller=self.owner
+        )
+        self.assertEqual(t.personal_mission_id, self.pm.id)
+        self.assertTrue(t.is_personal)
+
+    def test_create_does_not_link_other_users_mission(self):
+        soul = self._soul(self.pm)
+        t = services.create_testimony(
+            {"title": "T", "content": "C", "soul_id": soul.id}, caller=self.other
+        )
+        self.assertIsNone(t.personal_mission_id)
+
+    def test_create_resolves_personal_mission_client_id(self):
+        client_id = uuid.uuid4()
+        self.pm.client_id = client_id
+        self.pm.save()
+        t = services.create_testimony(
+            {"title": "T", "content": "C", "personal_mission_client_id": client_id},
+            caller=self.owner,
+        )
+        self.assertEqual(t.personal_mission_id, self.pm.id)
+        with self.assertRaises(CustomValidationError):
+            services.create_testimony(
+                {"title": "T", "content": "C", "personal_mission_client_id": client_id},
+                caller=self.other,
+            )
+
+    def test_list_returns_souls_and_testimonies_counts(self):
+        from personal_missions import selectors as pm_selectors
+
+        soul = self._soul(self.pm)
+        self._soul(self.pm)
+        for status in (ReviewStatus.PENDING, ReviewStatus.APPROVED):
+            t = services.create_testimony(
+                {"title": "T", "content": "C", "soul_id": soul.id}, caller=self.owner
+            )
+            Testimony.objects.filter(pk=t.pk).update(review_status=status)
+        rows = pm_selectors.list_personal_missions_with_rhythm(self.owner)
+        self.assertEqual(rows[0]["souls_count"], 2)
+        self.assertEqual(rows[0]["testimonies_count"], 2)
+        self.assertEqual(
+            pm_selectors.serialize_mission_with_rhythm(self.pm)["testimonies_count"], 2
+        )
+
+    def test_backfill_links_null_rows_and_dry_run_changes_nothing(self):
+        from io import StringIO
+        from django.core.management import call_command
+
+        soul = self._soul(self.pm)
+        plain_soul = self._soul()
+        t = Testimony.objects.create(title="T", content="C", soul=soul)
+        plain = Testimony.objects.create(title="P", content="C", soul=plain_soul)
+        call_command("backfill_testimony_personal_mission", "--dry-run", stdout=StringIO())
+        t.refresh_from_db()
+        self.assertIsNone(t.personal_mission_id)
+        call_command("backfill_testimony_personal_mission", stdout=StringIO())
+        call_command("backfill_testimony_personal_mission", stdout=StringIO())
+        t.refresh_from_db()
+        plain.refresh_from_db()
+        self.assertEqual(t.personal_mission_id, self.pm.id)
+        self.assertTrue(t.is_personal)
+        self.assertIsNone(plain.personal_mission_id)

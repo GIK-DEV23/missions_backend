@@ -11,13 +11,44 @@ from testimonies.models import Testimony, Miracle
 from testimonies.selectors import testimony_details, miracle_details
 from users.selectors import user_details
 from souls.models import Soul
+from personal_missions.models import PersonalMission
 from souls.selectors import get_soul
 from missions.selectors import mission_details
 from audit_logs.services import log_moderation_action
 from audit_logs.constants import ActionType, ContentType
 
 
-def create_testimony(data: dict) -> Testimony:
+def _link_personal_mission(data: dict, soul, caller) -> None:
+    """Link the testimony to the caller's personal mission.
+
+    An explicit `personal_mission_id` is kept as sent. Otherwise
+    `personal_mission_client_id` is resolved, then the soul's personal mission
+    is used. Only missions owned by the caller are linked.
+    """
+    client_id = data.pop("personal_mission_client_id", None)
+    owner_id = caller.id if caller is not None else data.get("user_id")
+    if data.get("personal_mission_id") is not None:
+        return
+    mission = None
+    if client_id:
+        qs = PersonalMission.objects.filter(client_id=client_id)
+        if owner_id is not None:
+            qs = qs.filter(owner_id=owner_id)
+        mission = qs.first()
+        if mission is None:
+            raise CustomValidationError(
+                "No personal mission found for client_id '{}'".format(client_id)
+            )
+    elif soul is not None and soul.personal_mission_id is not None:
+        mission = soul.personal_mission
+        if owner_id is not None and mission.owner_id != owner_id:
+            return
+    if mission is not None:
+        data["personal_mission_id"] = mission.id
+        data["is_personal"] = True
+
+
+def create_testimony(data: dict, caller=None) -> Testimony:
     try:
         data = resolve_fk_by_client_id(data, "soul", Soul)
         soul_id = data.get('soul_id')
@@ -27,6 +58,9 @@ def create_testimony(data: dict) -> Testimony:
         if soul_id is not None:
             soul = get_soul(soul_id)
             data['soul'] = soul
+        else:
+            soul = None
+        _link_personal_mission(data, soul, caller)
         if user_id is not None:
             user = user_details(user_id)
             data['user'] = user

@@ -83,3 +83,5 @@ class PersonalMissionOut(BaseOut):
     rhythm_periods: List[RhythmPeriodOut] = []
     met_count: int = 0
     current_period_index: Optional[int] = None
+    souls_count: int = 0
+    testimonies_count: int = 0
