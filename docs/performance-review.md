@@ -103,7 +103,14 @@ On a large table, add them with `AddIndexConcurrently` in a migration with
 
 ## 6. Docker image (branch `perf/docker-image`)
 
-See that branch's commit for numbers. Summary of the change:
+| | Before | After |
+|---|---|---|
+| Image size | 1.68 GB | 474 MB (28%) |
+| Backend memory | 167 MB (runserver) | 135 MB (gunicorn, 2 workers) |
+| First request after a deploy | ~12 s | 20 ms |
+| Process user | root | `app` (unprivileged) |
+
+The change:
 
 - Multi-stage build: compilers and Poetry stay in the build stage; the final
   image has Python, the installed packages and the code.
@@ -111,6 +118,10 @@ See that branch's commit for numbers. Summary of the change:
   dependency group: CI still installs them, production does not.
 - Runs as a non-root user; gunicorn in place of `runserver` (the dev server).
 - `DEBUG` defaults to off when the variable is missing.
+- Bytecode compiled at build time and URL routes loaded before the workers
+  fork (`--preload`), which is what removed the slow first request.
+- The access log records each request's duration in ms, so slow requests
+  can be found in the logs.
 
 Further option: pandas + numpy are ~100 MB and used only to read the
 CSV/Excel bulk soul upload (`base/utils/file_parser.py`). Python's `csv`
