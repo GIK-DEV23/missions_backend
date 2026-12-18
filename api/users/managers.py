@@ -3,7 +3,6 @@ import re
 from django.contrib.auth.base_user import BaseUserManager
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.utils import timezone
 
 
 class UserManager(BaseUserManager):
@@ -146,11 +145,6 @@ class UserManager(BaseUserManager):
     def get_users_with_permission(self, permission):
         """Get all users who have a specific permission"""
         return self.filter(role__permissions__contains=[permission], is_active=True)
-
-    def update_last_login(self, user):
-        """Update user's last login timestamp"""
-        user.last_login = timezone.now()
-        user.save(update_fields=['last_login'])
 
     def deactivate_user(self, user_id):
         """Deactivate a user"""
