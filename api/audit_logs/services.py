@@ -3,6 +3,7 @@ from django.core.cache import cache
 from audit_logs.models import AuditLog
 from audit_logs.constants import ActionType, ContentType
 from audit_logs.selectors import audit_log_details
+from audit_logs.redaction import redact_text
 
 
 def log_audit_event(user, action_type, action_category, action_description, is_successful, ip_address=None, flag_suspicious=False):
@@ -28,7 +29,7 @@ def log_audit_event(user, action_type, action_category, action_description, is_s
         user=user,
         action_type=action_type,
         action_category=action_category,
-        action_description=action_description,
+        action_description=redact_text(action_description)[:300],
         is_successful=is_successful,
         ip_address=ip_address,
         flag_suspicious=flag_suspicious
@@ -88,7 +89,7 @@ def log_moderation_action(
         user=user,
         action_type=action_type,
         action_category="moderation",
-        action_description=description,
+        action_description=redact_text(description)[:300],
         is_successful=True,
         ip_address=ip_address,
         flag_suspicious=False,
@@ -96,7 +97,7 @@ def log_moderation_action(
         content_id=content_id,
         previous_status=previous_status,
         new_status=new_status,
-        rejection_reason=rejection_reason
+        rejection_reason=redact_text(rejection_reason)
     )
     return audit_log
 

@@ -167,8 +167,11 @@ class User(AbstractUser, BaseModel):
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['username', 'first_name']
 
-    # Use custom manager
     objects = UserManager()
+
+    def record_last_login(self) -> None:
+        self.last_login = timezone.now()
+        self.save(update_fields=['last_login'])
 
     def has_permission(self, permission):
         """Check if user has a specific permission through their role"""

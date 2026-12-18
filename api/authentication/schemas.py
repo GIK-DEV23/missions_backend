@@ -63,6 +63,7 @@ class AuthResponse(Schema):
     token_type: str
     expires_in: int
     user: UserData
+    is_new_user: bool = False
 
 
 class SocialAuthResponse(AuthResponse):

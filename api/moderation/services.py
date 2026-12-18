@@ -1,11 +1,13 @@
 """Moderation writes: the report lifecycle and account erasure."""
 
 import logging
+import re
 from datetime import timedelta
 from typing import Dict, List, Optional
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from audit_logs.constants import ActionType
@@ -420,6 +422,43 @@ def _delete_private_account_data(user) -> Dict[str, int]:
     return counts
 
 
+def _scrub_audit_logs(identifiers) -> int:
+    """Remove the erased account's PII from audit text, its own rows and others'.
+
+    Audit rows are kept (``AuditLog.user`` is PROTECT and the trail has its own
+    retention need) but must not outlive the deletion as a lookup of the
+    person's email or phone. New rows are redacted on write; this covers rows
+    written before that existed, and rows by other users that mention this one.
+
+    shortcut: matches the literal values in ``identifiers`` plus the generic
+    email/phone redactor on the user's own rows; a name in free prose is not
+    found. Upgrade if audit text starts carrying names.
+    """
+    from audit_logs.models import AuditLog
+    from audit_logs.redaction import REDACTED, redact_text
+
+    values = [v for v in identifiers[1:] if v]
+    query = Q(user_id=identifiers[0])
+    for value in values:
+        query |= Q(action_description__icontains=value) | Q(rejection_reason__icontains=value)
+
+    changed = 0
+    for row in AuditLog.objects.filter(query):
+        description, reason = row.action_description, row.rejection_reason
+        for value in values:
+            description = re.sub(re.escape(value), REDACTED, description, flags=re.I)
+            if reason:
+                reason = re.sub(re.escape(value), REDACTED, reason, flags=re.I)
+        if row.user_id == identifiers[0]:
+            description, reason = redact_text(description), redact_text(reason)
+        if (description, reason) != (row.action_description, row.rejection_reason):
+            AuditLog.objects.filter(pk=row.pk).update(
+                action_description=description, rejection_reason=reason
+            )
+            changed += 1
+    return changed
+
+
 def _scrub_user_row(user) -> None:
     """Overwrite every identifying column on the account itself.
 
@@ -482,7 +521,13 @@ def perform_erasure(user_deletion: UserDeletion, actor=None) -> UserDeletion:
     counts.update(_erase_own_content(user))
     counts.update(_anonymize_shared_records(user))
     counts.update(_delete_private_account_data(user))
+    identifiers = (
+        user.pk, user.email, user.username,
+        str(user.phone_number) if user.phone_number else "",
+        str(user.emergency_contact_phone) if user.emergency_contact_phone else "",
+    )
     _scrub_user_row(user)
+    counts["audit_rows_scrubbed"] = _scrub_audit_logs(identifiers)
 
     user_deletion.status = DeletionStatus.ERASURE_COMPLETE
     user_deletion.completed_at = now

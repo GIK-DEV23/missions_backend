@@ -75,8 +75,11 @@ def login(request, data: LoginRequest):
     if not user.is_active:
         raise HttpError(403, "User account is disabled")
 
-    # Generate authentication data
+    is_first_login = user.last_login is None
     auth_data = get_auth_for_user(user)
+    auth_data["is_new_user"] = is_first_login
+    if is_first_login:
+        user.record_last_login()
 
     if not user.is_staff:
         return auth_data
@@ -93,7 +96,7 @@ def login(request, data: LoginRequest):
         user=user,
         action_type="login",
         action_category="authentication",
-        action_description="{} logged in via email/password at {} using IP: {}".format(user.email, formatted_time, ip_address),
+        action_description="User #{} logged in via email/password at {} using IP: {}".format(user.pk, formatted_time, ip_address),
         is_successful=True,
         ip_address=ip_address
     )
@@ -171,8 +174,11 @@ def social_auth(request, data: SocialAuthRequest):
     if not user.is_active:
         raise HttpError(403, "User account is disabled")
 
+    is_first_login = created or user.last_login is None
     auth_data = get_auth_for_user(user)
-    response_data = {**auth_data, "is_new_user": created}
+    if user.last_login is None:
+        user.record_last_login()
+    response_data = {**auth_data, "is_new_user": is_first_login}
 
     return response_data
 

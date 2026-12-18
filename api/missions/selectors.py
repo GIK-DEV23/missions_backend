@@ -42,6 +42,26 @@ def locations_list(filters: Optional[Dict[str, Any]] = None) -> models.QuerySet:
     return LocationFilter(filters, qs).qs if filters else qs
 
 
+def locations_search(
+    q: Optional[str] = None,
+    category: Optional[str] = None,
+    parent_location_id: Optional[int] = None,
+) -> models.QuerySet:
+    """
+    Search locations by name or local name (case-insensitive substring),
+    optionally narrowed by category and parent. Backs the parent-location dropdown.
+    """
+    qs = Location.objects.all().select_related('parent_location').order_by('name', 'id')
+    if q and q.strip():
+        term = q.strip()
+        qs = qs.filter(models.Q(name__icontains=term) | models.Q(local_name__icontains=term))
+    if category:
+        qs = qs.filter(category__iexact=category)
+    if parent_location_id is not None:
+        qs = qs.filter(parent_location_id=parent_location_id)
+    return qs
+
+
 def mission_category_details(category_id: int) -> Optional[MissionCategory]:
     """
     Get details of a mission category by ID.

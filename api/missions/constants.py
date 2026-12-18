@@ -6,6 +6,8 @@ class LocationCategoryType(TextChoices):
     """Location category choices"""
     COUNTRY = "country", _("Country")
     COUNTY = "county", _("County")
+    CONSTITUENCY = "constituency", _("Constituency")
+    WARD = "ward", _("Ward")
     TOWN = "town", _("Town")
 
 

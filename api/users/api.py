@@ -1,9 +1,7 @@
-import io
 import json
 
 from django.http import JsonResponse
-from django.http.multipartparser import MultiPartParser, MultiPartParserError
-from ninja import Router, Query, Form
+from ninja import Router, Query, Form, File, UploadedFile
 from ninja.errors import ValidationError as NinjaValidationError
 from pydantic import ValidationError as PydanticValidationError
 
@@ -92,25 +90,29 @@ def update_own_profile_api(request):
     return 200, schemas.UserProfileOut(**user.to_dict(request))
 
 
+@router.post(
+    "/me/photo/",
+    response={200: schemas.UserProfileOut, 400: DetailOut},
+    auth=jwt_auth
+)
+def upload_own_photo_api(request, profile_photo: UploadedFile = File(...)):
+    user = services.upload_own_profile_photo(request.user, profile_photo)
+    return 200, schemas.UserProfileOut(**user.to_dict(request))
+
+
 def _read_profile_update(request):
     """Return (fields, photo) from a JSON or multipart PATCH body.
 
-    Django only parses multipart bodies for POST, so PATCH is parsed here.
+    Ninja middleware populates POST and FILES for multipart PATCH requests.
     """
     if request.content_type == "multipart/form-data":
-        try:
-            fields, files = MultiPartParser(
-                request.META, io.BytesIO(request.body), request.upload_handlers, request.encoding
-            ).parse()
-        except MultiPartParserError:
-            raise CustomValidationError("Cannot parse multipart body.")
-        data = {key: fields.get(key) for key in fields}
+        data = request.POST.dict()
         if isinstance(data.get("saved_partner"), str):
             try:
                 data["saved_partner"] = json.loads(data["saved_partner"]) if data["saved_partner"] else None
             except ValueError:
                 raise CustomValidationError("saved_partner must be a JSON object.")
-        return data, files.get("profile_photo")
+        return data, request.FILES.get("profile_photo")
     if not request.body:
         return {}, None
     try:
@@ -313,6 +315,12 @@ def delete_own_account_api(request):
             if record.grace_period_ends_at else "the grace period ends"
         )
     ))
+
+
+@router.get("/me/data-export/", response={200: dict}, auth=jwt_auth)
+def export_own_data_api(request):
+    """Data access (DPA): everything held about the caller, as JSON. Owner-scoped."""
+    return 200, moderation_selectors.build_data_export(request.user)
 
 
 @router.get(

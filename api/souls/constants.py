@@ -6,8 +6,14 @@ class JourneyStage(TextChoices):
     NOT_YET_SAVED = "not_yet_saved", _("Not yet saved")
     NEW_BELIEVER = "new_believer", _("New believer")
     GROWING = "growing", _("Growing")
-    ROOTED = "rooted", _("Rooted")
+    GROUNDED = "grounded", _("Grounded")
     IN_A_CHURCH = "in_a_church", _("In a church")
+
+    @classmethod
+    def _missing_(cls, value):
+        if value == "rooted":
+            return cls.GROUNDED
+        return None
 
 
 class ContactOutcome(TextChoices):

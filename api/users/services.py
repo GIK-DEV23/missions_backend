@@ -196,6 +196,10 @@ def activate_user(user_id: int) -> User:
     return user
 
 
+def upload_own_profile_photo(user: User, profile_photo) -> User:
+    return update_own_profile(user, {"profile_photo": profile_photo})
+
+
 def update_own_profile(user: User, data: dict) -> User:
     """Self-serve profile update — only touches fields a user may set on themselves.
 

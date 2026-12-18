@@ -315,3 +315,101 @@ def paginate_users_with_deletion(queryset, page: int, page_size: int) -> Dict[st
         "last_page": paginator.num_pages,
         "data": [serialize_user_with_deletion(u) for u in current],
     }
+
+
+def build_data_export(user) -> Dict[str, Any]:
+    """The caller's own personal data, for the DPA right of access.
+
+    Owner-scoped by construction: every query filters on ``user``. Other
+    people's data (co-carers, other registrants) and system internals are left
+    out. Soul records are included because the user created them and they hold
+    the contact details the user collected.
+    """
+    from audit_logs.models import AuditLog
+    from missions.models import MissionJIAParticipant
+    from personal_missions.models import PersonalMission
+    from souls.models import ProgressUpdate, Soul
+    from testimonies.models import Highlight, Miracle, Testimony
+
+    def iso(value):
+        return value.isoformat() if value else None
+
+    def submissions(model):
+        return [
+            {
+                "id": r.pk, "title": r.title, "content": r.content,
+                "visibility": r.visibility, "review_status": r.review_status,
+                "created_at": iso(r.created_at),
+            }
+            for r in model.objects.filter(user=user).order_by("pk")
+        ]
+
+    audit = AuditLog.objects.filter(user=user)
+    first, last = audit.order_by("created_at").first(), audit.order_by("-created_at").first()
+
+    return {
+        "export_metadata": {
+            "exported_at": timezone.now().isoformat(),
+            "user_id": user.pk,
+            "format_version": "1.0",
+        },
+        "account": {
+            "id": user.pk,
+            "email": user.email,
+            "username": user.username,
+            "first_name": user.first_name,
+            "last_name": user.last_name,
+            "phone_number": str(user.phone_number) if user.phone_number else None,
+            "church": user.church,
+            "bio": user.bio,
+            "gender": user.gender,
+            "travelling_from": user.travelling_from,
+            "diet_advisory": user.diet_advisory,
+            "emergency_contact_name": user.emergency_contact_name,
+            "emergency_contact_phone": (
+                str(user.emergency_contact_phone) if user.emergency_contact_phone else None
+            ),
+            "created_at": iso(user.created_at),
+            "roles": list(user.roles.values_list("name", flat=True)),
+        },
+        "souls": [
+            {
+                "id": s.pk,
+                "first_name": s.first_name, "last_name": s.last_name,
+                "phone_number": str(s.phone_number) if s.phone_number else None,
+                "status": s.status, "date_added": iso(s.date_added),
+                "consent_given": s.consent_given,
+                "consent_recorded_at": iso(s.consent_recorded_at),
+                "created_at": iso(s.created_at),
+            }
+            for s in Soul.objects.filter(user=user).order_by("pk")
+        ],
+        "progress_updates": [
+            {
+                "id": u.pk, "soul_id": u.soul_id, "content": u.content,
+                "update_date": iso(u.update_date), "type": u.type, "outcome": u.outcome,
+            }
+            for u in ProgressUpdate.objects.filter(author=user).order_by("pk")
+        ],
+        "testimonies": submissions(Testimony),
+        "miracles": submissions(Miracle),
+        "highlights": submissions(Highlight),
+        "mission_registrations": [
+            {
+                "id": r.pk, "mission_id": r.mission_id, "full_name": r.full_name,
+                "phone_number": str(r.phone_number) if r.phone_number else None,
+                "travelling_from": r.travelling_from, "diet_advisory": r.diet_advisory,
+                "partner_name": r.partner_name, "created_at": iso(r.created_at),
+            }
+            for r in MissionJIAParticipant.objects.filter(user=user).order_by("pk")
+        ],
+        "personal_missions": [
+            {"id": m.pk, "created_at": iso(m.created_at)}
+            for m in PersonalMission.objects.filter(owner=user).order_by("pk")
+        ],
+        "audit_log_summary": {
+            "total_actions": audit.count(),
+            "first_action": iso(first.created_at) if first else None,
+            "last_action": iso(last.created_at) if last else None,
+        },
+    }

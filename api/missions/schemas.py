@@ -40,6 +40,12 @@ class LocationsFilterSchema(BaseQuery):
     search: str | None = None
 
 
+class LocationSearchSchema(BaseQuery):
+    q: str | None = None
+    category: str | None = None
+    parent_location_id: int | None = None
+
+
 class MissionsCategoryFilterSchema(BaseQuery):
     search: str | None = None
 
@@ -91,6 +97,7 @@ class MissionGalleryFilterSchema(BaseQuery, FilterQuery):
 class LocationCreateSchema(Schema):
     name: str
     category: str
+    local_name: str | None = None
     description: str | None = ""
     parent_location_id: int | None = None
 
@@ -98,14 +105,16 @@ class LocationCreateSchema(Schema):
 class LocationUpdateSchema(Schema):
     name: str | None = None
     category: str | None = None
+    local_name: str | None = None
     description: str | None = None
     parent_location_id: int | None = None
 
 
 class LocationOutSchema(BaseOut):
     name: str
+    local_name: str | None = None
     category: str
-    description: str
+    description: str | None = None
     parent_location_id: int | None = None
     parent_location_name: str | None = None
 
@@ -155,8 +164,8 @@ class MissionUpdateSchema(Schema):
     category_name: str | None = None
     location_id: int | None = None
     location_name: str | None = None
-    start_date: str | None = None
-    end_date: str | None = None
+    start_date: datetime.date | None = None
+    end_date: datetime.date | None = None
     status: MissionStatus | None = None
     partnering_organization: list[str] | None = None
     registration_close_date: datetime.date | None = None

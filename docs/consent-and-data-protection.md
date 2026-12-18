@@ -45,10 +45,22 @@ The backend supports Kenya's Data Protection Act, 2019 through:
 
 1. **Purpose limitation**: Data is collected only for follow-up and ministry coordination
 2. **Consent tracking**: Explicit consent fields on soul records
-3. **Right to erasure**: Soul records can be deleted or merged (soft-deleted via `deleted_at`)
+3. **Right to erasure**: An app user's own account is erased through the flow in "Account deletion and data access" below. (Separately, soul records can be merged, which tombstones the duplicate via `deleted_at`; that is deduplication, not erasure.)
 4. **Audit logging**: All modifications are logged with user attribution
 5. **Access controls**: Role-based permissions limit who can see what data
 6. **Data minimization**: Only necessary fields are collected
+
+## Account deletion and data access
+
+What the code does today (`api/moderation/services.py`, `api/users/api.py`):
+
+1. **Request.** `DELETE /users/me/` (permission `request_own_deletion`) creates or reuses a `UserDeletion` row in `in_grace_period` with `grace_period_ends_at = now + 30 days` (`GRACE_PERIOD_DAYS`). Nothing is erased yet. Refused while the account is on legal hold. `GET /users/me/deletion/` shows the state.
+2. **Grace period.** The owner can cancel with `POST /users/me/cancel-deletion/`; an admin can cancel, or place and lift a legal hold, from the admin deletion routes. A hold blocks erasure until lifted; lifting it returns a pending request to the grace period, never straight to erasure.
+3. **Erasure.** `python manage.py run_due_erasures` selects requests whose grace period has ended and that are not on hold (`moderation.selectors.due_for_erasure`) and runs `perform_erasure` on each. It must be scheduled (daily is enough); without the schedule no request is ever carried out. It is safe to rerun: erased rows are no longer selected, and `perform_erasure` refuses early or held accounts. `--dry-run` lists what is due.
+4. **What erasure does.** Private testimonies, miracles and highlights are deleted; public ones stay as anonymous with the author link cut. Souls and progress updates stay (other carers depend on them) with the author link cut. Mission registrations keep the row but lose name, phone, partner, origin and diet. Personal missions, notifications, soul assignments, tokens and social-login links are deleted. The user row itself is scrubbed (name, email, phone, profile fields, photo) and deactivated rather than deleted, because audit rows reference it. Audit log text is scrubbed of the user's email, username and phone numbers, in their own rows and in other users' rows that mention them; the audit rows themselves are kept.
+5. **Data access.** `GET /users/me/data-export/` returns the caller's own data as JSON: account, souls they created, their progress updates, testimonies, miracles, highlights, mission registrations, personal missions, and an audit log summary (counts and dates, not the rows).
+
+Not built: the server-side deletion and consent audit ledgers in `compliance-implementation-spec.md` sections 2 and 3.
 
 ## User Stats Endpoint
 

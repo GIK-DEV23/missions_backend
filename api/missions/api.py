@@ -3,6 +3,8 @@ from typing import List
 
 from django.http import JsonResponse
 from ninja import Router, Query, Form
+from ninja.errors import ValidationError as NinjaValidationError
+from pydantic import ValidationError as PydanticValidationError
 
 from authentication.permissions import jwt_auth
 from base.api import paginate_response
@@ -27,6 +29,28 @@ router = Router(
 def locations_list_api(request, filters: schemas.LocationsFilterSchema = Query(...)):
     locations = selectors.locations_list(filters=filters.dict() if filters else None)
 
+    response = paginate_response(
+        queryset=locations,
+        request=request,
+        schema=schemas.LocationOutSchema,
+        page=filters.page,
+        page_size=filters.page_size
+    )
+    return JsonResponse(response, safe=False)
+
+
+@router.get(
+    "locations/search/",
+    response={200: List[schemas.LocationOutSchema], 400: DetailOut},
+    auth=jwt_auth
+)
+@require_permission("list_locations")
+def locations_search_api(request, filters: schemas.LocationSearchSchema = Query(...)):
+    locations = selectors.locations_search(
+        q=filters.q,
+        category=filters.category,
+        parent_location_id=filters.parent_location_id,
+    )
     response = paginate_response(
         queryset=locations,
         request=request,
@@ -236,15 +260,75 @@ def create_mission_api(request, mission_in: schemas.MissionCreateSchema = Form(.
     return 201, schemas.MissionOutSchema(**mission.to_dict(request))
 
 
+def _partner_names(value):
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return value
+    if not isinstance(value, str):
+        raise CustomValidationError("partnering_organization must be a list of names.")
+    stripped = value.strip()
+    if not stripped:
+        return []
+    try:
+        parsed = json.loads(stripped)
+    except ValueError:
+        return [stripped]
+    if isinstance(parsed, list):
+        return parsed
+    if isinstance(parsed, str):
+        return [parsed]
+    raise CustomValidationError("partnering_organization must be a list of names.")
+
+
+def _read_mission_update(request):
+    # PATCH Form(...) does not bind JSON or multipart fields; read the body here.
+    if request.content_type == "multipart/form-data":
+        data = request.POST.dict()
+        if "partnering_organization" in data:
+            data["partnering_organization"] = _partner_names(data["partnering_organization"])
+        return data, request.FILES.get("banner_image")
+    if not request.body:
+        return {}, None
+    try:
+        data = json.loads(request.body)
+    except ValueError:
+        raise CustomValidationError("Cannot parse request body.")
+    if not isinstance(data, dict):
+        raise CustomValidationError("Request body must be a JSON object.")
+    if "partnering_organization" in data:
+        data["partnering_organization"] = _partner_names(data["partnering_organization"])
+    return data, None
+
+
 @router.patch(
     "/{mission_id}/update/",
     response={200: schemas.MissionOutSchema, 400: DetailOut},
-    auth=jwt_auth
+    auth=jwt_auth,
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "application/json": {
+                    "schema": schemas.MissionUpdateSchema.model_json_schema(),
+                },
+                "multipart/form-data": {
+                    "schema": schemas.MissionUpdateSchema.model_json_schema(),
+                },
+            },
+        },
+    },
 )
 @require_permission("update_mission")
-def update_mission_api(request, mission_id: int, mission_in: schemas.MissionUpdateSchema = Form(...)):
-    banner_file = request.FILES.get("banner_image")
+def update_mission_api(request, mission_id: int):
+    data, banner_file = _read_mission_update(request)
+    try:
+        mission_in = schemas.MissionUpdateSchema.model_validate(data)
+    except PydanticValidationError as e:
+        raise NinjaValidationError(e.errors(include_url=False, include_context=False, include_input=False))
     mission_in_dict = mission_in.dict(exclude_unset=True)
+    partners = mission_in_dict.get("partnering_organization")
+    if partners is not None:
+        mission_in_dict["partnering_organization"] = [name.strip() for name in partners if name.strip()]
     if banner_file:
         mission_in_dict["banner_image"] = banner_file
     mission = services.update_mission(user=request.user, mission_id=mission_id, update_dict=mission_in_dict)

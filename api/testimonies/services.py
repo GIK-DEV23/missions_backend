@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 
 from base.utils.exceptions import CustomValidationError, ForbiddenError, handle_cleaning_error
 from base.utils.helpers import resolve_fk_by_client_id
-from testimonies.constants import ReviewStatus
+from testimonies.constants import ReviewStatus, SubmissionVisibility
 from testimonies.models import Testimony, Miracle
 from testimonies.selectors import testimony_details, miracle_details
 from users.selectors import user_details
@@ -124,9 +124,10 @@ def feature_testimony(testimony_id: int, duration_days: Optional[int] = None, fe
     
     testimony = testimony_details(testimony_id)
     
-    # Must be approved to be featured
     if testimony.review_status != ReviewStatus.APPROVED:
         raise CustomValidationError("Only approved testimonies can be featured.")
+    if testimony.visibility == SubmissionVisibility.PRIVATE:
+        raise CustomValidationError("Private testimonies cannot be featured.")
     
     testimony.is_selected = True
     testimony.feature_order = feature_order

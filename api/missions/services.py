@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
+from enum import Enum
 from typing import Dict, Any, Optional, List
 
 from django.db import IntegrityError
@@ -8,6 +9,7 @@ from django.utils import timezone
 
 from audit_logs.schemas import ActionType
 from audit_logs.services import log_audit_event
+from audit_logs.redaction import format_change
 from base.utils.exceptions import CustomValidationError, parse_integrity_error
 from base.utils.helpers import serialize_types
 from missions.constants import EventType
@@ -22,7 +24,8 @@ def create_location(
     name: str,
     category: str,
     description: str = "",
-    parent_location_id: Optional[int] = None
+    parent_location_id: Optional[int] = None,
+    local_name: Optional[str] = None
 ) -> Location:
     """
     Create a new location.
@@ -40,8 +43,6 @@ def create_location(
     parent_location = None
     if category in ["county", "town"] and not parent_location_id:
         raise CustomValidationError("Parent location is required for county and town categories.")
-    if category == "town" and not description:
-        raise CustomValidationError("Description is required for town category.")
     if parent_location_id:
         parent_location = location_details(parent_location_id)
     if category == "country" and parent_location:
@@ -52,13 +53,14 @@ def create_location(
         name=name,
         category=category,
         description=description,
-        parent_location=parent_location
+        parent_location=parent_location,
+        defaults={"local_name": local_name or None}
     )
     log_audit_event(
         user=user,
         action_category="locations",
         action_type=ActionType.CREATION,
-        action_description=f"{user.email} created location '{location.pk}:{location.name}'",
+        action_description=f"User #{user.pk} created location '{location.pk}:{location.name}'",
         is_successful=True
     )
     return location
@@ -89,12 +91,12 @@ def update_location(user, update_dict: Dict[str, Any], location_id: int) -> Loca
     for key, old_value in original_values.items():
         new_value = getattr(location, key)
         if old_value != new_value:
-            changed_fields.append(f"{key}: '{old_value}' → '{new_value}'")
+            changed_fields.append(format_change(key, old_value, new_value))
     location.save()
     if changed_fields:
         changes_text = ", ".join(changed_fields)
         log_description = (
-            f"{user.email} updated location '{location.pk}:{location.name}' "
+            f"User #{user.pk} updated location '{location.pk}:{location.name}' "
             f"Changes: {changes_text}"
         )
         log_audit_event(
@@ -120,7 +122,7 @@ def delete_location(user, location_id: int) -> Location:
     log_audit_event(
         action_category="locations",
         action_type=ActionType.DELETION,
-        action_description=f"{user.email} deleted location '{location.pk}:{location.name}'",
+        action_description=f"User #{user.pk} deleted location '{location.pk}:{location.name}'",
         is_successful=True,
         user=user
     )
@@ -149,7 +151,7 @@ def create_missions_category(user, name: str, description: str = "", event_type:
             user=user,
             action_category="mission_categories",
             action_type=ActionType.CREATION,
-            action_description=f"{user.email} created mission category '{category.pk}:{category.name}'",
+            action_description=f"User #{user.pk} created mission category '{category.pk}:{category.name}'",
             is_successful=True
         )
     return category
@@ -178,12 +180,12 @@ def update_missions_category(user, update_dict: Dict[str, Any], category_id: int
     for key, old_value in original_values.items():
         new_value = getattr(category, key)
         if old_value != new_value:
-            changed_fields.append(f"{key}: '{old_value}' → '{new_value}'")
+            changed_fields.append(format_change(key, old_value, new_value))
     category.save()
     if changed_fields:
         changes_text = ", ".join(changed_fields)
         log_description = (
-            f"{user.email} updated mission category '{category.pk}:{category.name}' "
+            f"User #{user.pk} updated mission category '{category.pk}:{category.name}' "
             f"Changes: {changes_text}"
         )
         log_audit_event(
@@ -210,7 +212,7 @@ def delete_missions_category(user, category_id: int) -> MissionCategory:
         user=user,
         action_category="mission_categories",
         action_type=ActionType.DELETION,
-        action_description=f"{user.email} deleted mission category '{category.pk}:{category.name}'",
+        action_description=f"User #{user.pk} deleted mission category '{category.pk}:{category.name}'",
         is_successful=True
     )
     return category
@@ -315,17 +317,19 @@ def update_mission(user, update_dict: Dict[str, Any], mission_id: int) -> Missio
         mission.location = location
 
     for key, value in update_dict.items():
+        if isinstance(value, Enum):
+            value = value.value
         setattr(mission, key, value)
     changed_fields = []
     for key, old_value in original_values.items():
         new_value = getattr(mission, key)
         if old_value != new_value:
-            changed_fields.append(f"{key}: '{old_value}' → '{new_value}'")
+            changed_fields.append(format_change(key, old_value, new_value))
     mission.save()
     if changed_fields:
         changes_text = ", ".join(changed_fields)
         log_description = (
-            f"{user.email} updated mission '{mission.pk}:{mission.title}' "
+            f"User #{user.pk} updated mission '{mission.pk}:{mission.title}' "
             f"Changes: {changes_text}"
         )
         log_audit_event(
@@ -348,7 +352,7 @@ def delete_mission(user, mission_id: int) -> Mission:
     """
     mission = mission_details(mission_id)
     mission.is_archived = True
-    log_description = f"{user.email} deleted mission '{mission.pk}:{mission.title}'"
+    log_description = f"User #{user.pk} deleted mission '{mission.pk}:{mission.title}'"
     mission.save()
     log_audit_event(
         action_category="missions",
@@ -506,7 +510,7 @@ def update_mission_participant(user, update_dict: Dict[str, Any], participant_id
     for key, old_value in original_fields.items():
         new_value = getattr(participant, key)
         if old_value != new_value:
-            changed_fields.append(f"{key}: '{old_value}' → '{new_value}'")
+            changed_fields.append(format_change(key, old_value, new_value))
     participant.save()
     if changed_fields:
         changes_text = ", ".join(changed_fields)
@@ -539,7 +543,7 @@ def delete_mission_participant(user, participant_id: int) -> MissionJIAParticipa
         user=user,
         action_category="missions",
         action_type=ActionType.DELETION,
-        action_description=f"Deleted mission participant '{participant.phone_number}:{participant.full_name}' from mission '{participant.mission.pk}:{participant.mission.title}'",
+        action_description=f"Deleted mission participant '{participant.pk}' from mission '{participant.mission.pk}:{participant.mission.title}'",
         is_successful=True
     )
     return participant
@@ -680,7 +684,7 @@ def update_own_registration(user, participant_id: int, update_dict: Dict[str, An
     for key, old_value in original_fields.items():
         new_value = getattr(participant, key)
         if old_value != new_value:
-            changed_fields.append(f"{key}: '{old_value}' → '{new_value}'")
+            changed_fields.append(format_change(key, old_value, new_value))
     
     participant.save()
     
@@ -769,7 +773,7 @@ def create_report(
         user=created_by,
         action_category="reports",
         action_type=ActionType.CREATION,
-        action_description=f"{created_by.email} created report '{report.pk}:{report.title}' for mission '{mission.pk}:{mission.title}'",
+        action_description=f"User #{created_by.pk} created report '{report.pk}:{report.title}' for mission '{mission.pk}:{mission.title}'",
         is_successful=True
     )
     return report
@@ -800,11 +804,11 @@ def update_report(user, update_dict: Dict[str, Any], report_id: int) -> Report:
     for key, old_value in original_fields.items():
         new_value = getattr(report, key)
         if old_value != new_value:
-            changed_fields.append(f"{key}: '{old_value}' → '{new_value}'")
+            changed_fields.append(format_change(key, old_value, new_value))
     if changed_fields:
         changes_text = ", ".join(changed_fields)
         log_description = (
-            f"{user.email} updated report '{report.pk}:{report.title}' "
+            f"User #{user.pk} updated report '{report.pk}:{report.title}' "
             f"Changes: {changes_text}"
         )
         log_audit_event(
@@ -828,7 +832,7 @@ def delete_report(user, report_id: int) -> Report:
     """
     report = report_details(report_id)
     report.is_archived = True
-    log_message = f"{user.email} deleted report '{report.pk}:{report.title}' for mission '{report.mission.pk}:{report.mission.title}'"
+    log_message = f"User #{user.pk} deleted report '{report.pk}:{report.title}' for mission '{report.mission.pk}:{report.mission.title}'"
     report.save()
     log_audit_event(
         user=user,
@@ -884,7 +888,7 @@ def bulk_delete_gallery_images_by_mission(user, mission_id: int, image_ids: List
         user=user,
         action_category="missions",
         action_type=ActionType.DELETION,
-        action_description=f"{user.email} deleted {count} gallery images from mission ID {mission_id}",
+        action_description=f"User #{user.pk} deleted {count} gallery images from mission ID {mission_id}",
         is_successful=True
     )
     return count

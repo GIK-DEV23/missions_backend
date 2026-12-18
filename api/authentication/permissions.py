@@ -45,3 +45,13 @@ def has_role_type(role_type: str, roles=None, user=None) -> bool:
     user_roles = list(roles)
     role_names = [r.name if hasattr(r, "name") else str(r) for r in user_roles]
     return any(role_type.lower() in role_name.lower() for role_name in role_names)
+
+
+
+def user_has_permission(user, permission_tag: str) -> bool:
+    """True for superusers and for users whose roles list the permission."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if user.is_superuser:
+        return True
+    return any(permission_tag in (role.permissions or []) for role in user.roles.all())

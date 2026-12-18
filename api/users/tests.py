@@ -1,5 +1,14 @@
-from django.test import TestCase
+import io
+import json
+import shutil
+import tempfile
 
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
+from PIL import Image
+
+from authentication.utils import get_auth_for_user
 from base.utils.exceptions import CustomValidationError
 from users import services
 from users.constants import GenderType
@@ -52,19 +61,6 @@ class SelfServeProfileTests(TestCase):
     def test_full_clean_rejects_invalid_data(self):
         with self.assertRaises(CustomValidationError):
             services.update_own_profile(self.user, {"phone_number": "not-a-phone-number"})
-
-
-import io
-import json
-import shutil
-import tempfile
-
-from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import override_settings
-from django.test.client import MULTIPART_CONTENT, encode_multipart, BOUNDARY
-from PIL import Image
-
-from authentication.utils import get_auth_for_user
 
 
 def _png(name="photo.png", size=(64, 64)):
@@ -159,4 +155,26 @@ class SelfServeProfilePhotoApiTests(TestCase):
 
     def test_requires_login(self):
         res = self.client.patch(self.URL, data="{}", content_type="application/json")
+        self.assertEqual(res.status_code, 401)
+    def test_photo_post_replaces_photo_uploaded_by_patch(self):
+        res = self._patch_multipart({"profile_photo": _png("original.png")})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.user.refresh_from_db()
+        old_photo = self.user.profile_photo.name
+
+        res = self.client.post(
+            "/api/users/me/photo/",
+            {"profile_photo": _png("replacement.png")},
+            **self.auth,
+        )
+
+        self.assertEqual(res.status_code, 200, res.content)
+        self.user.refresh_from_db()
+        self.assertNotEqual(self.user.profile_photo.name, old_photo)
+        self.assertFalse(self.user.profile_photo.storage.exists(old_photo))
+        self.assertTrue(self.user.profile_photo.storage.exists(self.user.profile_photo.name))
+        self.assertIn(self.user.profile_photo.url, res.json()["profile_photo"])
+
+    def test_photo_post_requires_login(self):
+        res = self.client.post("/api/users/me/photo/", {"profile_photo": _png()})
         self.assertEqual(res.status_code, 401)

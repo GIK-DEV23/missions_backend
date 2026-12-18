@@ -1,13 +1,19 @@
 import datetime as dt
 import importlib
+import json
 import uuid
+from types import SimpleNamespace
 
-from django.test import TestCase
+from django.apps import apps
+from django.db import connection
+from django.test import RequestFactory, TestCase
 
 from base.utils.exceptions import CustomValidationError, NotFoundError
 from souls import services
 from souls.constants import JourneyStage, ContactOutcome, ProgressUpdateType, ProgressUpdateOutcome
+from souls.filters import SoulFilter
 from souls.models import Soul
+from souls.schemas import SoulCreate, SoulOut, SoulsQuery, SoulUpdate
 from users.constants import GenderType, AgeGroupCategory
 from users.models import Role, User
 
@@ -140,6 +146,39 @@ class JourneyStageAndContactOutcomeTests(TestCase):
         soul = services.create_soul(self.user, self._soul_data(contact_outcome=ContactOutcome.NOT_YET))
         updated = services.update_soul(user=self.user, soul_id=soul.id, data={"contact_outcome": ContactOutcome.NOT_YET})
         self.assertEqual(updated.contact_outcome, ContactOutcome.NOT_YET)
+
+    def test_grounded_is_canonical_for_create_update_and_filter_inputs(self):
+        for value in ("grounded", "rooted"):
+            with self.subTest(value=value):
+                payload = SoulCreate(
+                    full_name="Jane Doe",
+                    gender=GenderType.FEMALE,
+                    age_group=AgeGroupCategory.ADULT,
+                    status=value,
+                    date_added=dt.date(2026, 1, 1),
+                )
+                soul = services.create_soul(self.user, payload.dict())
+                self.assertEqual(SoulOut(**soul.to_dict()).status, "grounded")
+                update = SoulUpdate(status=value)
+                updated = services.update_soul(self.user, soul.id, update.dict(exclude_unset=True))
+                self.assertEqual(updated.status, "grounded")
+                query = SoulsQuery(status=value)
+                matches = SoulFilter({"status": query.status}, queryset=Soul.objects.all()).qs
+                self.assertIn(updated, matches)
+
+    def test_grounded_migration_changes_existing_rooted_records(self):
+        migration = importlib.import_module("souls.migrations.0016_rename_rooted_to_grounded")
+        soul = services.create_soul(self.user, self._soul_data())
+        Soul.objects.filter(id=soul.id).update(status="rooted")
+
+        schema_editor = SimpleNamespace(connection=connection)
+        migration.rename_rooted(apps, schema_editor)
+        soul.refresh_from_db()
+        self.assertEqual(soul.status, "grounded")
+
+        migration.restore_rooted(apps, schema_editor)
+        soul.refresh_from_db()
+        self.assertEqual(soul.status, "rooted")
 
     def test_status_data_migration_maps_legacy_values(self):
         migration = importlib.import_module(
@@ -520,6 +559,74 @@ class PersonalSoulListAndMissionLinkTests(TestCase):
         self.assertIn(official.id, ids)
         self.assertNotIn(personal.id, ids)
 
+    def test_list_shows_full_phone_only_to_its_owner(self):
+        from souls.api import souls_list_api
+
+        missioner_role, _ = Role.objects.get_or_create(name="missioner_template")
+        missioner_role.permissions = ["list_souls"]
+        missioner_role.save(update_fields=["permissions"])
+        self.owner.roles.add(missioner_role)
+        staff_role = self.staff_user.roles.get(name="staff")
+        staff_role.permissions = ["list_souls"]
+        staff_role.save(update_fields=["permissions"])
+
+        phone = "+254700000081"
+        official = services.create_soul(self.owner, self._soul_data(phone_number=phone))
+        personal = services.create_soul(
+            self.owner, self._soul_data(is_personal=True, phone_number="+254700000082")
+        )
+        staff_soul = services.create_soul(
+            self.staff_user, self._soul_data(user=self.staff_user.id, phone_number="+254700000083")
+        )
+        unassigned = services.create_soul(
+            self.owner, self._soul_data(user=None, phone_number="+254700000084")
+        )
+
+        def list_records(viewer):
+            request = RequestFactory().get("/api/souls/")
+            request.user = viewer
+            response = souls_list_api(request, SoulsQuery())
+            self.assertEqual(response.status_code, 200)
+            return {item["id"]: item for item in json.loads(response.content)["data"]}
+
+        own_records = list_records(self.owner)
+        self.assertEqual(set(own_records), {official.id, personal.id})
+        self.assertEqual(own_records[official.id]["phone_number"], phone)
+        self.assertFalse(own_records[official.id]["phone_number_masked"])
+        self.assertEqual(own_records[personal.id]["phone_number"], "+254700000082")
+        self.assertFalse(own_records[personal.id]["phone_number_masked"])
+
+        staff_records = list_records(self.staff_user)
+        self.assertNotIn(personal.id, staff_records)
+        self.assertEqual(staff_records[staff_soul.id]["phone_number"], "+254700000083")
+        self.assertFalse(staff_records[staff_soul.id]["phone_number_masked"])
+        self.assertEqual(staff_records[official.id]["phone_number"], "+254*****0081")
+        self.assertTrue(staff_records[official.id]["phone_number_masked"])
+        self.assertTrue(staff_records[unassigned.id]["phone_number_masked"])
+
+    def test_list_phone_full_for_view_soul_phone_holder_only(self):
+        from souls.api import souls_list_api
+
+        phone = "+254700000091"
+        soul = services.create_soul(self.owner, self._soul_data(phone_number=phone))
+        staff_role = self.staff_user.roles.get(name="staff")
+        staff_role.permissions = ["list_souls"]
+        staff_role.save(update_fields=["permissions"])
+
+        def phone_seen_by(viewer):
+            request = RequestFactory().get("/api/souls/")
+            request.user = viewer
+            response = souls_list_api(request, SoulsQuery())
+            self.assertEqual(response.status_code, 200)
+            record = {i["id"]: i for i in json.loads(response.content)["data"]}[soul.id]
+            return record["phone_number"], record["phone_number_masked"]
+
+        self.assertEqual(phone_seen_by(self.staff_user), ("+254*****0091", True))
+
+        staff_role.permissions = ["list_souls", "view_soul_phone"]
+        staff_role.save(update_fields=["permissions"])
+        self.assertEqual(phone_seen_by(self.staff_user), (phone, False))
+
     def test_staff_cannot_filter_back_to_others_personal_souls(self):
         from souls import selectors
 
@@ -551,3 +658,74 @@ class PersonalSoulListAndMissionLinkTests(TestCase):
             services.create_soul(
                 self.owner, self._soul_data(personal_mission=other_pm.id)
             )
+
+
+class SoulListMissionAndFollowUpFilterTests(TestCase):
+    """`?mission=<id>` and `?follow_up_health=<bucket>` narrow the list and compose."""
+
+    def setUp(self):
+        from django.utils import timezone
+        from missions.models import Mission, MissionCategory
+
+        self.admin = User.objects.create_superuser(
+            email="filter_admin@example.com", password="pass1234", username="filter_admin"
+        )
+        category = MissionCategory.objects.create(name="Outreach")
+        today = timezone.now().date()
+        self.mission_a, self.mission_b = [
+            Mission.objects.create(
+                title=title, description="d", category=category,
+                start_date=today, end_date=today,
+            )
+            for title in ("A", "B")
+        ]
+        # (mission, days since last contact) -> expected health with default 7/14/60 thresholds
+        spec = {
+            "healthy_a": (self.mission_a, 1),
+            "due_a": (self.mission_a, 8),
+            "overdue_b": (self.mission_b, 20),
+            "dormant_b": (self.mission_b, 90),
+        }
+        self.souls = {}
+        for i, (name, (mission, days)) in enumerate(spec.items()):
+            soul = services.create_soul(self.admin, {
+                "first_name": name, "last_name": "Test",
+                "phone_number": "+25470000{:04d}".format(100 + i),
+                "gender": GenderType.FEMALE, "age_group": AgeGroupCategory.ADULT,
+                "status": JourneyStage.NEW_BELIEVER, "date_added": "2026-01-01",
+                "mission": mission.id, "user": self.admin.id,
+            })
+            Soul.objects.filter(id=soul.id).update(
+                last_contacted_at=timezone.now() - dt.timedelta(days=days)
+            )
+            self.souls[name] = soul.id
+
+    def _list_ids(self, **query):
+        from souls.api import souls_list_api
+
+        request = RequestFactory().get("/api/souls/")
+        request.user = self.admin
+        response = souls_list_api(request, SoulsQuery(**query))
+        self.assertEqual(response.status_code, 200)
+        return {item["id"] for item in json.loads(response.content)["data"]}
+
+    def test_no_filter_returns_all(self):
+        self.assertEqual(self._list_ids(), set(self.souls.values()))
+
+    def test_mission_filter_narrows(self):
+        self.assertEqual(
+            self._list_ids(mission=self.mission_a.id),
+            {self.souls["healthy_a"], self.souls["due_a"]},
+        )
+
+    def test_follow_up_health_filter_narrows_each_bucket(self):
+        for bucket, name in [("healthy", "healthy_a"), ("due", "due_a"),
+                             ("overdue", "overdue_b"), ("dormant", "dormant_b")]:
+            self.assertEqual(self._list_ids(follow_up_health=bucket), {self.souls[name]}, bucket)
+
+    def test_filters_compose(self):
+        self.assertEqual(
+            self._list_ids(mission=self.mission_b.id, follow_up_health="dormant"),
+            {self.souls["dormant_b"]},
+        )
+        self.assertEqual(self._list_ids(mission=self.mission_a.id, follow_up_health="dormant"), set())
