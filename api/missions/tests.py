@@ -6,10 +6,12 @@ from io import StringIO
 
 from django.core.management import call_command
 from django.test import TestCase
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 
+from authentication.utils import get_auth_for_user
 from base.utils.exceptions import CustomValidationError
 from missions import selectors, services
-from missions.constants import LocationCategoryType, PaymentTiming
+from missions.constants import LocationCategoryType, MissionStatusType, PaymentTiming
 from missions.models import Location, MissionCategory, Mission
 from users.constants import GenderType
 from users.models import User
@@ -196,3 +198,81 @@ class LocationOptionalFieldsTests(TestCase):
         self.assertEqual(location.local_name, "Kasa")
         self.assertEqual(location.to_dict()["local_name"], "Kasa")
         self.assertFalse(location.description)
+
+
+class UpdateMissionApiTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="admin@example.com",
+            password="pass1234",
+            username="admin",
+            first_name="Admin",
+            last_name="User",
+            is_superuser=True,
+        )
+        token = get_auth_for_user(self.user)["access_token"]
+        self.auth = {"HTTP_AUTHORIZATION": "Bearer {}".format(token)}
+        self.location = Location.objects.create(
+            name="Kisiiki", category=LocationCategoryType.TOWN, description="Town",
+        )
+        self.category = MissionCategory.objects.create(name="Gospel Invasions")
+        self.mission = Mission.objects.create(
+            title="Kisiiki JIA Gospel Invasion",
+            description="Kisiiki JIA Gospel Invasion",
+            category=self.category,
+            location=self.location,
+            start_date=datetime.date(2026, 12, 16),
+            end_date=datetime.date(2026, 12, 20),
+            status=MissionStatusType.PLANNING,
+            partnering_organization=["Deliverance Church Kisiiki"],
+        )
+
+    def _url(self):
+        return "/api/missions/{}/update/".format(self.mission.id)
+
+    def test_json_sets_status_to_active(self):
+        res = self.client.patch(
+            self._url(),
+            data=json.dumps({"status": "active"}),
+            content_type="application/json",
+            **self.auth,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["status"], "active")
+        self.mission.refresh_from_db()
+        self.assertEqual(self.mission.status, MissionStatusType.ACTIVE)
+
+    def test_multipart_sets_status_to_active(self):
+        res = self.client.patch(
+            self._url(),
+            data=encode_multipart(BOUNDARY, {
+                "title": self.mission.title,
+                "description": self.mission.description,
+                "category_id": str(self.category.id),
+                "location_id": str(self.location.id),
+                "start_date": "2026-12-16",
+                "end_date": "2026-12-20",
+                "status": "active",
+                "partnering_organization": "Deliverance Church Kisiiki",
+            }),
+            content_type=MULTIPART_CONTENT,
+            **self.auth,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["status"], "active")
+        self.mission.refresh_from_db()
+        self.assertEqual(self.mission.status, MissionStatusType.ACTIVE)
+        self.assertEqual(self.mission.partnering_organization, ["Deliverance Church Kisiiki"])
+
+    def test_multipart_status_only_leaves_other_fields(self):
+        res = self.client.patch(
+            self._url(),
+            data=encode_multipart(BOUNDARY, {"status": "active"}),
+            content_type=MULTIPART_CONTENT,
+            **self.auth,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.mission.refresh_from_db()
+        self.assertEqual(self.mission.status, MissionStatusType.ACTIVE)
+        self.assertEqual(self.mission.title, "Kisiiki JIA Gospel Invasion")
+        self.assertEqual(self.mission.partnering_organization, ["Deliverance Church Kisiiki"])
