@@ -120,7 +120,12 @@ http {
         limit_conn conn_per_ip {{ app_conn_limit_per_ip }};
         error_page 429 = @too_many_requests;
 
-        # Security headers for API responses (HSTS comes from listen()).
+        # Security headers for every response on this host, including static
+        # files nginx serves itself (HSTS comes from listen()). Django sends
+        # the same three; hide its copies so each is sent once.
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header Referrer-Policy;
         add_header X-Content-Type-Options nosniff always;
         add_header X-Frame-Options DENY always;
         add_header Referrer-Policy strict-origin-when-cross-origin always;
