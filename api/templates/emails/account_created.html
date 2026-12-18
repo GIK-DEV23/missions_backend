@@ -1,0 +1,24 @@
+{% extends "emails/base.html" %}
+{% block title %}Your God In Kenya Missions account{% endblock %}
+{% block preheader %}Your account is ready. Here is how to sign in.{% endblock %}
+{% block heading %}Welcome to GIK Missions{% endblock %}
+{% block content %}
+<p style="margin:0 0 16px 0; text-align:center;">Hi {{ first_name|default:"there" }}, an account has been created for you{% if created_by %} by {{ created_by }}{% endif %}. Use the details below to sign in.</p>
+
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F4F6F5; border:1px solid #DCE3DF; border-radius:12px; margin:24px 0 0 0;">
+  <tr>
+    <td style="padding:20px 24px;">
+      <p style="margin:0 0 4px 0; font-size:12px; font-weight:600; color:#00513F; text-transform:uppercase; letter-spacing:0.6px;">Email address</p>
+      <p style="margin:0 0 16px 0; font-size:15px; color:#111827;">{{ email }}</p>
+      <p style="margin:0 0 8px 0; font-size:12px; font-weight:600; color:#00513F; text-transform:uppercase; letter-spacing:0.6px;">Temporary password</p>
+      {# One tile per character, with no whitespace between them so selecting and copying gives the exact password. #}
+      <div style="margin:0; line-height:44px;">{% spaceless %}{% for ch in password %}<span style="display:inline-block; min-width:24px; height:36px; line-height:36px; margin:0 3px 4px 0; padding:0 1px; background-color:#FFFFFF; border:1px solid #DCE3DF; border-radius:6px; text-align:center; font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace; font-size:18px; font-weight:600; color:#111827;">{{ ch }}</span>{% endfor %}{% endspaceless %}</div>
+    </td>
+  </tr>
+</table>
+
+{% include "emails/_button.html" with url=login_url label="Sign in" %}
+
+<p style="margin:24px 0 0 0; padding-top:20px; border-top:1px solid #EEF1EF; font-size:13px; line-height:21px; color:#6B7280;">For your security, change this password after you first sign in. If you lose it, use <strong style="color:#374151;">Forgot your password?</strong> on the sign-in page to set a new one.</p>
+{% endblock %}
+{% block why %}You are receiving this email because a God In Kenya Missions account was created with this address. If you weren't expecting it, contact {{ support_email }}.{% endblock %}

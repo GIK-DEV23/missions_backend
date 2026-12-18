@@ -29,10 +29,6 @@ vault_app_env:
   APPLE_PRIVATE_KEY: ""
   APPLE_REDIRECT_URI: ""
 
-  EMAIL_HOST: ""
-  EMAIL_PORT: "587"
-  EMAIL_HOST_USER: ""
-  EMAIL_HOST_PASSWORD: ""
-  EMAIL_USE_TLS: "True"
-  DEFAULT_FROM_EMAIL: ""
-  PASSWORD_RESET_DEEP_LINK_BASE: ""
+  # Resend (https://resend.com) API key for transactional email. Empty prints
+  # emails to the container log instead of sending them.
+  RESEND_API_KEY: ""

@@ -150,7 +150,9 @@ def users_list_api(request, params: schemas.UserFilterSchema = Query(...)):
 @require_permission("add_user")
 def create_user_api(request, user_in: schemas.UserCreate = Form(...)):
     profile_photo = request.FILES.get("profile_photo")
-    user = services.create_user(
+    # The password is generated and emailed to the new user.
+    user = services.create_user_with_generated_password(
+        created_by=request.user,
         profile_photo=profile_photo,
         **user_in.dict(exclude=["profile_photo"])
     )

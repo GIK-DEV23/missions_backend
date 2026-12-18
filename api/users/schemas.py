@@ -56,7 +56,6 @@ class UserCreate(Schema):
     email: str
     first_name: str | None = None
     last_name: str | None = None
-    password: str
     profile_photo: str | None = None
     preferred_username: str | None = None
     role_id: int | None = None

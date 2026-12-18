@@ -178,3 +178,49 @@ class SelfServeProfilePhotoApiTests(TestCase):
     def test_photo_post_requires_login(self):
         res = self.client.post("/api/users/me/photo/", {"profile_photo": _png()})
         self.assertEqual(res.status_code, 401)
+
+
+class AdminCreateUserTests(TestCase):
+    """POST /api/users/create/ generates the password and emails it."""
+
+    URL = "/api/users/create/"
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser(
+            email="boss@example.com", password="pass12345", first_name="Grace", last_name="Admin",
+        )
+        token = get_auth_for_user(self.admin)["access_token"]
+        self.auth = {"HTTP_AUTHORIZATION": "Bearer {}".format(token)}
+
+    def test_create_user_emails_generated_password(self):
+        from django.core import mail
+
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(self.URL, data={
+                "email": "New.Person@example.com", "first_name": "New", "last_name": "Person",
+                "user_type": "missioner",
+            }, **self.auth)
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertNotIn("password", res.json())
+
+        self.assertEqual(len(mail.outbox), 1)
+        message = mail.outbox[0]
+        self.assertEqual(message.to, ["new.person@example.com"])
+        password = message.body.split("Password: ")[1].split()[0]
+        self.assertIn("by Grace Admin", message.body)
+
+        user = User.objects.get(email="new.person@example.com")
+        self.assertTrue(user.check_password(password))
+        html = message.alternatives[0][0]
+        # Each character is its own tile, so the password isn't one string in the HTML.
+        self.assertIn(">{}<".format(password[0]), html)
+
+    def test_failed_create_sends_no_email(self):
+        from django.core import mail
+
+        with self.captureOnCommitCallbacks(execute=True):
+            # No first_name: the model rejects it.
+            res = self.client.post(self.URL, data={"email": "nobody@example.com"}, **self.auth)
+        self.assertIn(res.status_code, (400, 422), res.content)
+        self.assertFalse(User.objects.filter(email="nobody@example.com").exists())
+        self.assertEqual(len(mail.outbox), 0)
