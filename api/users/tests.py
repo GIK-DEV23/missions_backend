@@ -212,8 +212,8 @@ class AdminCreateUserTests(TestCase):
         user = User.objects.get(email="new.person@example.com")
         self.assertTrue(user.check_password(password))
         html = message.alternatives[0][0]
-        # Each character is its own tile, so the password isn't one string in the HTML.
-        self.assertIn(">{}<".format(password[0]), html)
+        # One unbroken string, so it can be selected and copied in one go.
+        self.assertIn(">{}<".format(password), html)
 
     def test_failed_create_sends_no_email(self):
         from django.core import mail
