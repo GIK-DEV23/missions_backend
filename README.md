@@ -237,13 +237,13 @@ docker compose exec backend poetry run python api/manage.py collectstatic
 | `ALLOW_ADMIN_SITE`          | Enable/disable the Django admin site         | `True`                                          |
 | `ADMIN_URL`                 | URL path for the admin site                  | `admin/`                                        |
 | `CSRF_TRUSTED_ORIGINS`      | Comma-separated trusted origins for CSRF     | `https://*.127.0.0.1`                           |
-| `EMAIL_HOST`                | SMTP host (blank = print emails to console)  | -                                               |
-| `EMAIL_PORT`                | SMTP port                                    | `587`                                           |
-| `EMAIL_HOST_USER`           | SMTP username                                | -                                               |
-| `EMAIL_HOST_PASSWORD`       | SMTP password                                | -                                               |
-| `EMAIL_USE_TLS`             | Use TLS for SMTP                             | `True`                                          |
-| `DEFAULT_FROM_EMAIL`        | Default "from" address for outgoing email    | `no-reply@gik-missions.org`                     |
-| `PASSWORD_RESET_DEEP_LINK_BASE` | Mobile deep link base for password reset | `gikmissions://reset-password`                  |
+| `RESEND_API_KEY`            | Resend API key (blank = print emails to console) | -                                           |
+| `DEFAULT_FROM_EMAIL`        | "From" address; its domain must be verified in Resend | `God In Kenya <no-reply@godinkenyamissions.com>` |
+| `EMAIL_REPLY_TO`            | Reply-To address on outgoing email           | `info@godinkenya.org`                           |
+| `SUPPORT_EMAIL`             | Contact address shown in email footers       | `info@godinkenya.org`                           |
+| `SITE_URL`                  | Public site linked from email footers        | `https://godinkenyamissions.com`                |
+| `LOGIN_URL_FOR_EMAILS`      | Sign-in link in account emails               | `https://manage.godinkenyamissions.com/login`   |
+| `PASSWORD_RESET_URL_BASE`   | Reset page; the email links to `<base>?token=...` | `https://manage.godinkenyamissions.com/reset-password` |
 | `BACKEND_IMAGE`             | Backend image to run (override for local build) | `ghcr.io/paulwritescode/missions_backend:latest` |
 | `WATCHTOWER_INTERVAL`       | Watchtower poll interval (seconds)           | `60`                                            |
 

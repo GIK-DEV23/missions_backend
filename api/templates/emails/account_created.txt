@@ -1,0 +1,15 @@
+Hi {{ first_name|default:"there" }},
+
+An account has been created for you on God In Kenya Missions{% if created_by %} by {{ created_by }}{% endif %}.
+
+Email: {{ email }}
+Password: {{ password }}
+
+Sign in: {{ login_url }}
+
+For your security, change this password after you first sign in. If you lose it, use "Forgot your password?" on the sign-in page to set a new one.
+
+If you weren't expecting this email, contact {{ support_email }}.
+
+God In Kenya
+{{ site_url }}

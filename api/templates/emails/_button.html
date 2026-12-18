@@ -1,0 +1,16 @@
+{# Usage: {% include "emails/_button.html" with url=... label=... %} #}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0;">
+  <tr>
+    <td align="center">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          <td align="center" style="background-color:#00513F; border-radius:10px;">
+            <a href="{{ url }}" target="_blank" style="display:inline-block; padding:14px 32px; font-family:'Manrope','Segoe UI',Helvetica,Arial,sans-serif; font-size:15px; font-weight:600; color:#FFFFFF; text-decoration:none; border-radius:10px;">{{ label }}</a>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+<p style="margin:0 0 4px 0; font-size:12px; line-height:18px; color:#9CA3AF;">If the button doesn't work, paste this link into your browser:</p>
+<p style="margin:0; font-size:12px; line-height:18px; word-break:break-all;"><a href="{{ url }}" style="color:#00513F;">{{ url }}</a></p>

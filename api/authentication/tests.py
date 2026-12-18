@@ -1,3 +1,4 @@
+import re
 from unittest.mock import MagicMock, patch
 from datetime import timedelta
 
@@ -161,7 +162,7 @@ class PasswordResetTests(TestCase):
         services.request_password_reset(email)
         self.assertEqual(len(mail.outbox), 1)
         body = mail.outbox[0].body
-        return body.split("token=")[1].strip()
+        return re.search(r"token=([\w-]+)", body).group(1)
 
     def test_request_reset_sends_email_for_known_user(self):
         services.request_password_reset("reset-me@example.com")
@@ -208,3 +209,75 @@ class PasswordResetTests(TestCase):
         services.reset_password(second_token, "BrandNewPassword456!")
         with self.assertRaises(CustomValidationError):
             services.reset_password(first_token, "YetAnotherPassword789!")
+
+
+class TemplatedEmailTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="mail-me@example.com",
+            password="OldPassword123!",
+            username="mailme",
+            first_name="Mary",
+            last_name="Wanjiru",
+        )
+
+    def test_reset_email_has_html_and_text_parts_with_link(self):
+        services.request_password_reset(self.user.email)
+        message = mail.outbox[0]
+        html = message.alternatives[0][0]
+        self.assertIn("https://manage.godinkenyamissions.com/reset-password?token=", message.body)
+        self.assertIn("reset-password?token=", html)
+        self.assertIn("Hi Mary", html)
+        self.assertIn("30 minutes", message.body)
+
+    def test_reset_sends_password_changed_confirmation(self):
+        services.request_password_reset(self.user.email)
+        token = re.search(r"token=([\w-]+)", mail.outbox[0].body).group(1)
+        mail.outbox = []
+        services.reset_password(token, "BrandNewPassword456!")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("was changed", mail.outbox[0].subject)
+
+    def test_generated_password_is_strong_and_unambiguous(self):
+        from django.contrib.auth.password_validation import validate_password
+
+        for _ in range(50):
+            password = services.generate_password()
+            self.assertEqual(len(password), services.GENERATED_PASSWORD_LENGTH)
+            self.assertTrue(any(c.isupper() for c in password))
+            self.assertTrue(any(c.islower() for c in password))
+            self.assertTrue(any(c.isdigit() for c in password))
+            self.assertFalse(set(password) & set("0O1lI"))
+            validate_password(password)
+
+    def test_mail_failure_does_not_raise(self):
+        with patch("base.emails.EmailMultiAlternatives.send", side_effect=RuntimeError("down")):
+            self.assertFalse(
+                services.send_account_created_email(self.user, "Secret123abc")
+            )
+
+
+class ChangePasswordTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="change-me@example.com",
+            password="OldPassword123!",
+            username="changeme",
+        )
+
+    def test_change_password_with_correct_current_password(self):
+        services.request_password_reset(self.user.email)
+        mail.outbox = []
+        services.change_password(self.user, "OldPassword123!", "BrandNewPassword456!")
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("BrandNewPassword456!"))
+        self.assertFalse(PasswordResetToken.objects.filter(user=self.user, used_at__isnull=True).exists())
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_wrong_current_password_rejected(self):
+        with self.assertRaises(CustomValidationError):
+            services.change_password(self.user, "wrong", "BrandNewPassword456!")
+
+    def test_weak_new_password_rejected(self):
+        with self.assertRaises(CustomValidationError):
+            services.change_password(self.user, "OldPassword123!", "123")

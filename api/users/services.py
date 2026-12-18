@@ -88,6 +88,21 @@ def create_user(
     except Exception as e:
         raise CustomValidationError("An unexpected error occurred: {}".format(e))
 
+def create_user_with_generated_password(created_by: Optional[User] = None, **kwargs) -> User:
+    """Create a user for someone else (an admin creating an account): the
+    password is generated here and emailed to the new user once the account
+    is committed. It is never returned by the API."""
+    from authentication import services as auth_services
+
+    password = auth_services.generate_password()
+    with transaction.atomic():
+        user = create_user(password=password, **kwargs)
+        transaction.on_commit(
+            lambda: auth_services.send_account_created_email(user, password, created_by=created_by)
+        )
+    return user
+
+
 def register_missioner(
     email: str,
     first_name: str,

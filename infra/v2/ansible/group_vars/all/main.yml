@@ -131,3 +131,9 @@ app_env:
   # CI pushes to ghcr.io/<repo owner, lowercased>/missions_backend.
   BACKEND_IMAGE: ghcr.io/gik-dev23/missions_backend:latest
   WATCHTOWER_INTERVAL: "60"
+  # Email (sent through Resend; the key is RESEND_API_KEY in vault.yml). The
+  # from-address domain must be verified in Resend.
+  DEFAULT_FROM_EMAIL: "God In Kenya <no-reply@{{ app_base_domain }}>"
+  SITE_URL: "{{ app_scheme }}://{{ app_base_domain }}"
+  LOGIN_URL_FOR_EMAILS: "{{ app_scheme }}://manage.{{ app_base_domain }}/login"
+  PASSWORD_RESET_URL_BASE: "{{ app_scheme }}://manage.{{ app_base_domain }}/reset-password"

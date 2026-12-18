@@ -38,6 +38,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "corsheaders",
+    "anymail",
     "base",
     "users",
     "authentication",
@@ -68,7 +69,7 @@ ROOT_URLCONF = "project.urls"
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [],
+        "DIRS": [BASE_DIR / "templates"],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -107,21 +108,26 @@ CACHES = {
     }
 }
 
-# Falls back to printing emails to the console when EMAIL_HOST isn't set,
-# so local dev works without any SMTP config.
+# Email goes out through Resend (https://resend.com) when RESEND_API_KEY is set.
+# Without it, emails are printed to the console so local dev needs no setup.
+# Tests always use Django's in-memory backend.
+RESEND_API_KEY = config("RESEND_API_KEY", default="")
 EMAIL_BACKEND = config(
     "EMAIL_BACKEND",
-    default="django.core.mail.backends.console.EmailBackend" if not config("EMAIL_HOST", default="") else "django.core.mail.backends.smtp.EmailBackend"
+    default="anymail.backends.resend.EmailBackend" if RESEND_API_KEY else "django.core.mail.backends.console.EmailBackend",
 )
-EMAIL_HOST = config("EMAIL_HOST", default="")
-EMAIL_PORT = config("EMAIL_PORT", default=587, cast=int)
-EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
-EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
-EMAIL_USE_TLS = config("EMAIL_USE_TLS", default=True, cast=bool)
-DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="no-reply@gik-missions.org")
+# Emails are sent inside the request: don't let a slow Resend hold it for long.
+ANYMAIL = {"RESEND_API_KEY": RESEND_API_KEY, "REQUESTS_TIMEOUT": 10}
+# The sending domain must be verified in Resend.
+DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="God In Kenya <no-reply@godinkenyamissions.com>")
+EMAIL_REPLY_TO = config("EMAIL_REPLY_TO", default="info@godinkenya.org")
+SUPPORT_EMAIL = config("SUPPORT_EMAIL", default="info@godinkenya.org")
+SITE_URL = config("SITE_URL", default="https://godinkenyamissions.com")
 
-# The mobile app opens the reset screen via deep link, not a web page.
-PASSWORD_RESET_DEEP_LINK_BASE = config("PASSWORD_RESET_DEEP_LINK_BASE", default="gikmissions://reset-password")
+# Links in emails. The admin web app hosts the sign-in and reset-password
+# pages; the reset link carries ?token=... for POST /auth/reset-password.
+LOGIN_URL_FOR_EMAILS = config("LOGIN_URL_FOR_EMAILS", default="https://manage.godinkenyamissions.com/login")
+PASSWORD_RESET_URL_BASE = config("PASSWORD_RESET_URL_BASE", default="https://manage.godinkenyamissions.com/reset-password")
 
 if DEBUG:
     CORS_ALLOW_ALL_ORIGINS=True

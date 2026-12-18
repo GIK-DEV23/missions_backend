@@ -23,7 +23,7 @@ from authentication.schemas import (
     SocialAuthResponse,
     TokenVerificationResponse, TokenRefreshIn,
     UserData, ManualRegisterRequest,
-    RequestPasswordResetIn, ResetPasswordIn
+    RequestPasswordResetIn, ResetPasswordIn, ChangePasswordIn
 )
 from authentication.utils import get_auth_for_user, authenticate_social_user
 from authentication import services as auth_services
@@ -328,3 +328,17 @@ def reset_password_api(request, data: ResetPasswordIn):
     auth_services.reset_password(data.token, data.new_password)
     return 200, {"detail": "Password reset successful."}
 
+
+
+@router.post(
+    "/change-password",
+    response={200: DetailOut, 400: DetailOut, 401: DetailOut, 429: DetailOut},
+    auth=jwt_auth,
+)
+def change_password_api(request, data: ChangePasswordIn):
+    """Change the signed-in user's password; needs the current one."""
+    if _rate_limited("pwchange_user_{}".format(request.user.pk), max_attempts=10, window_seconds=3600):
+        raise HttpError(429, "Too many requests. Please try again later.")
+
+    auth_services.change_password(request.user, data.current_password, data.new_password)
+    return 200, {"detail": "Password changed."}

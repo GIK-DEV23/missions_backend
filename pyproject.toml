@@ -28,6 +28,7 @@ dependencies = [
     "pandas (>=2.3.3,<3.0.0)",
     "django-redis (>=6.0.0,<7.0.0)",
     "django-storages[s3] (>=1.14,<2.0)",
+    "django-anymail[resend] (>=15.3,<16.0)",
 ]
 
 
