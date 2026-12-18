@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
+from enum import Enum
 from typing import Dict, Any, Optional, List
 
 from django.db import IntegrityError
@@ -316,6 +317,8 @@ def update_mission(user, update_dict: Dict[str, Any], mission_id: int) -> Missio
         mission.location = location
 
     for key, value in update_dict.items():
+        if isinstance(value, Enum):
+            value = value.value
         setattr(mission, key, value)
     changed_fields = []
     for key, old_value in original_values.items():

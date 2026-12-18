@@ -164,8 +164,8 @@ class MissionUpdateSchema(Schema):
     category_name: str | None = None
     location_id: int | None = None
     location_name: str | None = None
-    start_date: str | None = None
-    end_date: str | None = None
+    start_date: datetime.date | None = None
+    end_date: datetime.date | None = None
     status: MissionStatus | None = None
     partnering_organization: list[str] | None = None
     registration_close_date: datetime.date | None = None
