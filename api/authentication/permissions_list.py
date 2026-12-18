@@ -32,6 +32,7 @@ ALL_PERMISSIONS = {
     "create_soul",
     "list_souls",
     "view_soul",
+    "view_soul_phone",
     "update_soul",
     "delete_soul",
     "merge_soul",
@@ -205,6 +206,8 @@ STAFF_PERMISSIONS = MISSIONER_PERMISSIONS | {
 }
 
 ADMIN_PERMISSIONS = STAFF_PERMISSIONS | {
+    # Full phone numbers in the souls list for records the viewer does not own.
+    "view_soul_phone",
     "view_user",
     "list_users",
     "add_user",

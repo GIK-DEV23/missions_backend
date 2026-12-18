@@ -6,7 +6,7 @@ from ninja import Router, Query, UploadedFile, File, Form
 
 from base.schemas import DetailOut
 from souls import selectors, services, schemas
-from authentication.permissions import jwt_auth
+from authentication.permissions import jwt_auth, user_has_permission
 from base.api import paginate_response
 from souls.services import progress_update_handler, missioner_soul_operations_handler
 from authentication.decorators import require_permission
@@ -25,8 +25,9 @@ router = Router(
 def souls_list_api(request, params: schemas.SoulsQuery = Query(...)):
     """API endpoint to list souls with optional filters and pagination.
     
-    Owners can see their souls' phone numbers. Other visible records have
-    masked phone numbers and use the existing reveal endpoint.
+    Owners and holders of the view_soul_phone permission see full phone
+    numbers. Other visible records have masked phone numbers and use the
+    existing reveal endpoint.
     """
     filters = params.dict(exclude={'follow_up_health', 'sort_by', 'is_desc', 'page', 'page_size', 'minors_without_consent'})
     souls = selectors.list_souls(
@@ -43,7 +44,7 @@ def souls_list_api(request, params: schemas.SoulsQuery = Query(...)):
         schema=schemas.SoulOut,
         page=params.page,
         page_size=params.page_size,
-        to_dict_kwargs={'mask_phone': True}
+        to_dict_kwargs={'mask_phone': not user_has_permission(request.user, 'view_soul_phone')}
     )
     return JsonResponse(response, safe=False)
 

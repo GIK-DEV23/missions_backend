@@ -604,6 +604,29 @@ class PersonalSoulListAndMissionLinkTests(TestCase):
         self.assertTrue(staff_records[official.id]["phone_number_masked"])
         self.assertTrue(staff_records[unassigned.id]["phone_number_masked"])
 
+    def test_list_phone_full_for_view_soul_phone_holder_only(self):
+        from souls.api import souls_list_api
+
+        phone = "+254700000091"
+        soul = services.create_soul(self.owner, self._soul_data(phone_number=phone))
+        staff_role = self.staff_user.roles.get(name="staff")
+        staff_role.permissions = ["list_souls"]
+        staff_role.save(update_fields=["permissions"])
+
+        def phone_seen_by(viewer):
+            request = RequestFactory().get("/api/souls/")
+            request.user = viewer
+            response = souls_list_api(request, SoulsQuery())
+            self.assertEqual(response.status_code, 200)
+            record = {i["id"]: i for i in json.loads(response.content)["data"]}[soul.id]
+            return record["phone_number"], record["phone_number_masked"]
+
+        self.assertEqual(phone_seen_by(self.staff_user), ("+254*****0091", True))
+
+        staff_role.permissions = ["list_souls", "view_soul_phone"]
+        staff_role.save(update_fields=["permissions"])
+        self.assertEqual(phone_seen_by(self.staff_user), (phone, False))
+
     def test_staff_cannot_filter_back_to_others_personal_souls(self):
         from souls import selectors
 
