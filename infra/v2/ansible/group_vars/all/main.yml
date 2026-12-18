@@ -82,6 +82,24 @@ letsencrypt_email: "{{ vault_letsencrypt_email | default('') }}"
 # Starts at 1 day; raise to 31536000 (1 year) once HTTPS has run smoothly.
 app_hsts_max_age: 86400
 
+# Rate limits on the API host, per client IP, applied by nginx. Over the limit
+# the client gets 429 with a JSON {"detail": ...} body. Browser preflights
+# (OPTIONS) are not counted.
+#   general: every API request. The app and the admin fire 10-30 requests at
+#   once when a screen opens, so the burst allows that and the rate is the
+#   sustained pace after it.
+#   auth: login, register, Google sign-in and password reset only (guessing
+#   passwords). Token refresh and verify use the general limit.
+# Sized from real traffic (Dec 2026): one user peaks at ~14 requests/second
+# and ~35/minute, and ~2 sign-ins/minute. Many users can share one mobile
+# carrier IP (CGNAT), so the limits leave room for a crowd behind one IP.
+app_rate_limit_general: 20r/s
+app_rate_limit_general_burst: 100
+app_rate_limit_auth: 30r/m
+app_rate_limit_auth_burst: 30
+# Open connections at once from one IP.
+app_conn_limit_per_ip: 50
+
 # Derived; app_tls_ready is set by the app role once a certificate exists.
 app_scheme: "{{ 'https' if (app_tls_ready | default(false)) else 'http' }}"
 # Extra browser origins allowed to call the API, e.g. a frontend's Vercel URL
