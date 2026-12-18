@@ -9,9 +9,6 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "django-ninja (>=1.4.3,<2.0.0)",
-    "isort (>=6.0.1,<7.0.0)",
-    "black (>=25.9.0,<26.0.0)",
-    "mypy (>=1.18.2,<2.0.0)",
     "django-ninja-jwt (>=5.3.7,<6.0.0)",
     "django-filter (>=25.1,<26.0)",
     "pydantic[email] (>=2.11.9,<3.0.0)",
@@ -28,7 +25,14 @@ dependencies = [
     "pandas (>=2.3.3,<3.0.0)",
     "django-redis (>=6.0.0,<7.0.0)",
     "django-storages[s3] (>=1.14,<2.0)",
+    "gunicorn (>=23.0.0,<24.0.0)",
 ]
+
+[tool.poetry.group.dev.dependencies]
+# Formatters and type checker: CI and local only, not in the production image.
+black = ">=25.9.0,<26.0.0"
+isort = ">=6.0.1,<7.0.0"
+mypy = ">=1.18.2,<2.0.0"
 
 
 [build-system]

@@ -25,7 +25,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = config("DJANGO_SECRET_KEY")
 
-DEBUG = config("DEBUG", True, cast=bool)
+# Off unless the environment turns it on (local .env sets DEBUG=True).
+DEBUG = config("DEBUG", default=False, cast=bool)
 ALLOW_ADMIN_SITE = config("ALLOW_ADMIN_SITE", True, cast=bool)
 
 # Application definition
@@ -128,7 +129,7 @@ if DEBUG:
     ALLOWED_HOSTS = ["*"]
 else:
     CORS_ALLOWED_ORIGINS = config(
-        "CORS_ALLOWED_ORIGINS", cast=Csv(), default=[]
+        "CORS_ALLOWED_ORIGINS", cast=Csv(), default=""
     )
     ALLOWED_HOSTS = config("ALLOWED_HOSTS", cast=Csv())
 

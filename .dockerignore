@@ -1,6 +1,18 @@
+# Only api/, pyproject.toml, poetry.lock and docker/ go into the image.
 .git/
+.github/
+.venv/
+**/__pycache__/
+*.pyc
 *.sqlite3
 *.log
-__pycache__/
-*.pyc
-
+.env
+.env.*
+media/
+static/
+infra/
+docs/
+*.md
+*.org
+nginx*.conf
+docker-compose*.yaml
