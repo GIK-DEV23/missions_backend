@@ -222,7 +222,7 @@ def get_my_registrations_api(request):
     participants = MissionJIAParticipant.objects.filter(
         user_id=request.user.id,
         is_archived=False,
-    ).select_related('mission').order_by('-created_at')
+    ).select_related('mission', 'user').order_by('-created_at')
     return 200, [schemas.MissionParticipantOutSchema(**p.to_dict(request)) for p in participants]
 
 

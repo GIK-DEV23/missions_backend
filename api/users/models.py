@@ -270,7 +270,8 @@ class User(AbstractUser, BaseModel):
             "id": self.pk,
             "preferred_username": self.preferred_username,
             "display_name": self.get_display_name(),
-            "roles": list(self.roles.values_list('name', flat=True)),
+            # roles.all() uses prefetch_related("roles") when the list query set it.
+            "roles": [role.name for role in self.roles.all()],
             "date_joined": self.date_joined.isoformat() if self.date_joined else None,
             "phone_number": str(self.phone_number) if self.phone_number else None,
             "bio": self.bio,

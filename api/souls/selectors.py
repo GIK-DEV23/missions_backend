@@ -124,7 +124,9 @@ def _is_privileged_lister(user) -> bool:
 
 def souls_visible_on_list(user):
     """Org lists hide other people's personal souls, matching sync visibility."""
-    qs = Soul.objects.filter(deleted_at__isnull=True)
+    qs = Soul.objects.filter(deleted_at__isnull=True).select_related(
+        "location", "mission", "personal_mission", "user",
+    )
     if _is_privileged_lister(user):
         return qs.filter(Q(is_personal=False) | Q(user=user))
     return qs.filter(user=user)
@@ -211,7 +213,7 @@ def list_progress_updates(
     is_desc: bool = True
 ):
     """List progress updates with optional soul filter."""
-    qs = ProgressUpdate.objects.all()
+    qs = ProgressUpdate.objects.select_related("soul", "author")
     qs = apply_sorting(
         qs,
         sort_by='update_date',

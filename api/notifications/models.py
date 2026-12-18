@@ -26,6 +26,6 @@ class Notification(BaseModel):
     def to_dict(self, request: Optional[HttpRequest] = None) -> Dict[str, Any]:
         data = super().to_dict()
         data.update({
-            "user_id": self.user.id if self.user else None,
+            "user_id": self.user_id,
         })
         return data

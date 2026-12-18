@@ -42,7 +42,7 @@ class PersonalMission(BaseModel):
     def to_dict(self, request: Optional[HttpRequest] = None) -> Dict[str, Any]:
         data = super().to_dict()
         data.update({
-            "owner_id": self.owner.id if self.owner else None,
+            "owner_id": self.owner_id,
         })
         return data
 

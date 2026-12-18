@@ -147,7 +147,11 @@ class Mission(BaseModel):
             "total_souls_won": commas(self.total_souls_won, use_decimal=False),
             "total_souls_follow_up": commas(self.total_souls_follow_up, use_decimal=False),
             "banner_image": request.build_absolute_uri(self.banner_image.url) if request and self.banner_image else None,
-            "participants_count": self.participants.filter(is_archived=False).count(),
+            "participants_count": (
+                self.participants_count_annotated
+                if hasattr(self, "participants_count_annotated")
+                else self.participants.filter(is_archived=False).count()
+            ),
         })
         return data
 
@@ -183,9 +187,9 @@ class MissionJIAParticipant(BaseModel):
     def to_dict(self, request: HttpRequest = None) -> Dict[str, Any]:
         data = super().to_dict()
         data.update({
-            "mission_id": self.mission.id if self.mission else None,
+            "mission_id": self.mission_id,
             "mission_title": self.mission.title if self.mission else None,
-            "user_id": self.user.id if self.user else None,
+            "user_id": self.user_id,
             "phone_number": str(self.phone_number),
             "days_of_attendance": [
                 AttendanceDayOut(

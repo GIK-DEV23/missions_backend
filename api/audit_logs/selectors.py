@@ -34,7 +34,7 @@ def audit_logs_list(filters: Optional[dict] = None):
     Returns:
         List of AuditLog instances.
     """
-    qs = AuditLog.objects.all()
+    qs = AuditLog.objects.select_related("user")
     if filters:
         action_type = filters.get("action_type")
         if action_type and isinstance(action_type, Enum):

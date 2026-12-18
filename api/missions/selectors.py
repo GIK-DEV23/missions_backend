@@ -4,7 +4,8 @@ from django.db import models
 
 from base.utils.exceptions import CustomValidationError, NotFoundError
 from base.utils.helpers import apply_sorting
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 from missions.constants import EventType
 from missions.filters import LocationFilter, MissionFilter, MissionJIAFilter, ReportsFilter, MissionGalleryFilter
 from missions.models import MissionCategory, Location, Mission, MissionJIAParticipant, Report, MissionGallery
@@ -97,6 +98,29 @@ def mission_categories_list(search: Optional[str] = None, event_type: Optional[E
     return qs
 
 
+def _mission_counts(qs):
+    """Soul and participant counts as one subquery each.
+
+    Two Count()s over different relations in one query join both tables and
+    multiply each other's rows (a mission with 3 participants counted every
+    soul 3 times). A correlated subquery per count keeps each one exact.
+    """
+    def count_of(model, **filters):
+        return Coalesce(
+            Subquery(
+                model.objects.filter(mission_id=OuterRef("pk"), **filters)
+                .order_by().values("mission_id").annotate(c=Count("pk")).values("c")[:1]
+            ),
+            0,
+        )
+    from souls.models import Soul
+    return qs.annotate(
+        souls_won_count=count_of(Soul, status=JourneyStage.NEW_BELIEVER),
+        souls_followup_count=count_of(Soul, status=JourneyStage.GROWING),
+        participants_count_annotated=count_of(MissionJIAParticipant, is_archived=False),
+    )
+
+
 def mission_details(mission_id: int) -> Mission:
     """
     Get details of a mission by ID.
@@ -110,13 +134,7 @@ def mission_details(mission_id: int) -> Mission:
     error_message = "Mission with the given ID does not exist."
     try:
         mission = (
-            Mission.objects
-            .annotate(
-                souls_won_count=Count("souls", filter=Q(souls__status=JourneyStage.NEW_BELIEVER)),
-                souls_followup_count=Count("souls", filter=Q(souls__status=JourneyStage.GROWING)),
-                participants_count=Count("participants", filter=Q(participants__is_archived=False)),
-            )
-            .select_related("category", "location")
+            _mission_counts(Mission.objects.select_related("category", "location", "created_by"))
             .get(id=mission_id)
         )
 
@@ -139,12 +157,10 @@ def missions_list(filters: Optional[Dict[str, Any]] = None) -> models.QuerySet:
         QuerySet of Mission instances.
     """
     qs = (
-        Mission.objects
-        .filter(is_archived=False)
-        .select_related('category', 'location')
-        .annotate(
-            souls_won_count=Count("souls", filter=Q(souls__status=JourneyStage.NEW_BELIEVER)),
-            souls_followup_count=Count("souls", filter=Q(souls__status=JourneyStage.GROWING)),
+        _mission_counts(
+            Mission.objects
+            .filter(is_archived=False)
+            .select_related('category', 'location', 'created_by')
         )
         .order_by('-start_date')
     )

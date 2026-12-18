@@ -132,7 +132,7 @@ def users_list(filters: dict = None):
     """Get list of users with optional filters"""
     if filters is None:
         filters = {}
-    queryset = User.objects.all().order_by('id')
+    queryset = User.objects.prefetch_related('roles').order_by('id')
     search = filters.pop('search', None)
     if search:
         queryset = queryset.filter(
