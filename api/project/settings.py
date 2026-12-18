@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 import datetime
 import os
+import sys
 from pathlib import Path
 
 from decouple import config, Csv
@@ -116,8 +117,11 @@ EMAIL_BACKEND = config(
     "EMAIL_BACKEND",
     default="anymail.backends.resend.EmailBackend" if RESEND_API_KEY else "django.core.mail.backends.console.EmailBackend",
 )
-# Emails are sent inside the request: don't let a slow Resend hold it for long.
+# Caps one Resend call (each background attempt).
 ANYMAIL = {"RESEND_API_KEY": RESEND_API_KEY, "REQUESTS_TIMEOUT": 10}
+# Hand emails to a background thread (with retries) instead of sending them
+# inside the request. Off under `manage.py test` so tests see mail.outbox at once.
+EMAIL_SEND_ASYNC = config("EMAIL_SEND_ASYNC", default=not (len(sys.argv) > 1 and sys.argv[1] == "test"), cast=bool)
 # The sending domain must be verified in Resend.
 DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="God In Kenya <no-reply@godinkenyamissions.com>")
 EMAIL_REPLY_TO = config("EMAIL_REPLY_TO", default="info@godinkenya.org")
