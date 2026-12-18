@@ -37,8 +37,34 @@ http {
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # nginx is the first hop, so the client address is $remote_addr. Not
+    # $proxy_add_x_forwarded_for: that keeps whatever X-Forwarded-For the
+    # client sent, and Django's per-IP login limits read the first entry.
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
+
+    # ---- Rate limits (API host) -------------------------------------------
+    # Keyed by client IP; an empty key is not counted, so preflights are free.
+    map $request_method $limit_key {
+        OPTIONS "";
+        default $binary_remote_addr;
+    }
+    limit_req_zone  $limit_key zone=api:10m  rate={{ app_rate_limit_general }};
+    limit_req_zone  $limit_key zone=auth:10m rate={{ app_rate_limit_auth }};
+    limit_conn_zone $limit_key zone=conn_per_ip:10m;
+    limit_req_status  429;
+    limit_conn_status 429;
+    limit_req_log_level warn;
+    limit_conn_log_level warn;
+
+    # A 429 from nginx carries the CORS header for our own sites, so the
+    # browser shows "too many requests" and not a CORS error.
+    map $http_origin $cors_origin {
+        default "";
+{% for origin in app_origins.split(',') if origin %}
+        "{{ origin }}" $http_origin;
+{% endfor %}
+    }
 
 {% macro listen() %}
 {% if app_tls_ready %}
@@ -63,6 +89,13 @@ http {
 {% endif %}
 {% endmacro %}
 {% if app_tls_ready %}
+    # HTTPS for any other name, e.g. scanners using the bare IP: refuse the
+    # TLS handshake, so they never reach Django.
+    server {
+        listen 443 ssl default_server;
+        ssl_reject_handshake on;
+    }
+
     # HTTP: only Let's Encrypt's checks; everything else goes to HTTPS.
     server {
         listen 80 default_server;
@@ -82,6 +115,44 @@ http {
     server {
 {{ listen() }}
         server_name {{ app_api_domain }};
+
+        limit_req  zone=api burst={{ app_rate_limit_general_burst }} nodelay;
+        limit_conn conn_per_ip {{ app_conn_limit_per_ip }};
+        error_page 429 = @too_many_requests;
+
+        # Security headers for API responses (HSTS comes from listen()).
+        add_header X-Content-Type-Options nosniff always;
+        add_header X-Frame-Options DENY always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+        # Scanners probing for files we never serve (PHP, .env, .git, backups,
+        # config): close the connection without a reply; Django never sees it.
+        location ~* \.(php\d?|aspx?|jsp|cgi|env|sql|bak|old|ini|ya?ml|sh|ps1)$ {
+            return 444;
+        }
+        location ~ /\.(?!well-known/) {
+            return 444;
+        }
+        location ~* ^/(wp-|wordpress|phpmyadmin|cgi-bin|vendor/|\.?aws) {
+            return 444;
+        }
+
+        location @too_many_requests {
+            default_type application/json;
+            add_header Access-Control-Allow-Origin $cors_origin always;
+            add_header Vary Origin always;
+            add_header Retry-After 10 always;
+            return 429 '{"detail": "Too many requests. Please wait a moment and try again."}';
+        }
+
+        # Password guessing: login, register, Google sign-in, password reset.
+        # Both /api/auth/... and the short /auth/... form.
+        location ~ ^/(api/)?auth/(login|manual_register|social|request-password-reset|reset-password)/?$ {
+            limit_req zone=auth burst={{ app_rate_limit_auth_burst }} nodelay;
+            limit_req zone=api burst={{ app_rate_limit_general_burst }} nodelay;
+            rewrite ^/auth/(.*)$ /api/auth/$1 break;
+            proxy_pass http://django_backend;
+        }
 
         location /api/ {
             proxy_pass http://django_backend;
