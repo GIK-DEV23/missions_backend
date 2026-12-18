@@ -276,3 +276,38 @@ class UpdateMissionApiTests(TestCase):
         self.assertEqual(self.mission.status, MissionStatusType.ACTIVE)
         self.assertEqual(self.mission.title, "Kisiiki JIA Gospel Invasion")
         self.assertEqual(self.mission.partnering_organization, ["Deliverance Church Kisiiki"])
+
+
+class SystemAnalyticsApiTests(TestCase):
+    """The overview groups soul totals by period; the response schema must match."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="stats@example.com",
+            password="pass1234",
+            username="stats",
+            first_name="Stats",
+            last_name="User",
+            is_superuser=True,
+        )
+        token = get_auth_for_user(self.user)["access_token"]
+        self.auth = {"HTTP_AUTHORIZATION": "Bearer {}".format(token)}
+
+    def test_overview_returns_period_summary(self):
+        res = self.client.get(
+            "/api/missions/analytics/overview/?year=2026", **self.auth
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        self.assertEqual(body["year"], 2026)
+        for period in ("this_month", "last_3_months", "last_6_months",
+                       "last_8_months", "this_year"):
+            self.assertIn(period, body["summary"])
+            totals = body["summary"][period]
+            for key in ("total_souls", "born_again", "in_follow_up"):
+                self.assertIsInstance(totals[key], int)
+            self.assertIsInstance(totals["age_group_breakdown"], list)
+
+    def test_overview_requires_login(self):
+        res = self.client.get("/api/missions/analytics/overview/?year=2026")
+        self.assertEqual(res.status_code, 401)

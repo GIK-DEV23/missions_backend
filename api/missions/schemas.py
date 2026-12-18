@@ -376,11 +376,21 @@ class MissionsSummary(Schema):
     on_hold: int
 
 
-class YearlyAnalyticsSummary(Schema):
-    """Summary statistics for a year."""
+class YearlyAnalyticsPeriod(Schema):
+    """Soul totals for one rolling period of the year."""
     total_souls: int
     born_again: int
     in_follow_up: int
+    age_group_breakdown: list[AgeGroupBreakdownItem]
+
+
+class YearlyAnalyticsSummary(Schema):
+    """Soul totals for each rolling period, as system_wide_analytics returns them."""
+    this_month: YearlyAnalyticsPeriod
+    last_3_months: YearlyAnalyticsPeriod
+    last_6_months: YearlyAnalyticsPeriod
+    last_8_months: YearlyAnalyticsPeriod
+    this_year: YearlyAnalyticsPeriod
 
 
 class MissionInfo(Schema):
